@@ -1,0 +1,69 @@
+<page-meta page-style="{{pageStyle}}" />
+<view class="page-container">
+  <!-- 极简模式状态条 -->
+  <view class="status-pill" bindtap="goSettings">
+    <view class="status-pill-left">
+      <view class="pill-dot {{modeInfo.mode === 'cloud' ? 'pill-dot--cloud' : 'pill-dot--local'}}"></view>
+      <text>{{modeInfo.label}}</text>
+    </view>
+    <text class="muted">{{modeInfo.mode === 'cloud' ? '已连接' : '去配置 ›'}}</text>
+  </view>
+
+  <date-switcher value="{{bizDate}}" bind:change="onDateChange" />
+
+  <!-- 今日综合动态（合并工艺事件 + 产量称重 + 炉温巡检，默认最多展示 3 条） -->
+  <event-feed-card
+    activities="{{activities}}"
+    furnaces="{{report.furnaceReports}}"
+    show-add-event="{{plugins.event}}"
+    show-temp-tab="{{plugins.temp}}"
+    show-event-tab="{{plugins.event}}"
+    max-visible="{{3}}"
+    bind:add="onQuickEvent"
+    bind:toggle="onEventDrawerToggle"
+  />
+
+  <!-- 核心 KPI 汇总卡 -->
+  <view class="card kpi-card">
+    <view class="kpi-main">
+      <view class="kpi-block">
+        <text class="kpi-label">全厂日总产量 (kg)</text>
+        <text class="kpi-big num">{{report.grandTotalWeightKg}}</text>
+      </view>
+      <view class="kpi-block kpi-block--right" wx:if="{{plugins.energy}}">
+        <text class="kpi-label">当日天然气 (m³)</text>
+        <text class="kpi-big num">{{report.grandTotalGasM3}}</text>
+      </view>
+    </view>
+
+    <view class="kpi-shifts">
+      <view class="kpi-shift" wx:for="{{report.shiftSummaries}}" wx:key="code">
+        <text class="ks-name">{{item.name}} · {{item.leaderName || '-'}}</text>
+        <text class="ks-val num">{{item.totalWeightKg}} kg</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 窑炉产线列表 -->
+  <view class="section-header">
+    <text class="section-title">窑炉产线（在产 {{runningCount}} / {{report.furnaceReports.length}}）</text>
+  </view>
+
+  <furnace-card
+    wx:for="{{report.furnaceReports}}"
+    wx:key="furnaceCode"
+    furnace="{{item}}"
+    show-temp="{{plugins.temp}}"
+    bind:record="onQuickRecord"
+    bind:switch="onOpenSwitch"
+  />
+
+  <!-- 转料 / 开停炉弹窗组件 -->
+  <switch-modal
+    visible="{{switchVisible}}"
+    furnace="{{switchTarget}}"
+    products="{{products}}"
+    bind:close="onCloseSwitch"
+    bind:confirm="onConfirmSwitch"
+  />
+</view>

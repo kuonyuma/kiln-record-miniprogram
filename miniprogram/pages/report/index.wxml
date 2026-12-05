@@ -1,0 +1,161 @@
+<view class="page-container">
+  <date-switcher value="{{bizDate}}" bind:change="onDateChange" />
+  <seg-tabs tabs="{{reportTabs}}" active-id="{{activeTab}}" bind:change="onTabChange" />
+
+  <!-- 视图 1：产量日报 -->
+  <view wx:if="{{activeTab === 'daily'}}">
+    <view class="card">
+      <view class="section-header">
+        <text class="section-title">全厂班次汇总</text>
+        <text class="section-action" data-type="daily" bindtap="onExportCsv">导出 CSV</text>
+      </view>
+      <view class="r-row r-head">
+        <text class="r-c2">班次 · 班长</text>
+        <text class="r-c1 right">产量 (kg)</text>
+        <text class="r-c1 right" wx:if="{{showEnergy}}">燃气 (m³)</text>
+      </view>
+      <view class="r-row" wx:for="{{report.shiftSummaries}}" wx:key="code">
+        <text class="r-c2">{{item.name}} · {{item.leaderName || '-'}}</text>
+        <text class="r-c1 right num bold">{{item.totalWeightKg}}</text>
+        <text class="r-c1 right num muted" wx:if="{{showEnergy}}">{{item.gasM3}}</text>
+      </view>
+      <view class="r-row r-total">
+        <text class="r-c2">全厂合计</text>
+        <text class="r-c1 right num">{{report.grandTotalWeightKg}} kg</text>
+        <text class="r-c1 right num" wx:if="{{showEnergy}}">{{report.grandTotalGasM3}} m³</text>
+      </view>
+    </view>
+
+    <view class="card" wx:for="{{report.furnaceReports}}" wx:key="furnaceCode">
+      <view class="rf-head">
+        <view class="rf-left">
+          <text class="rf-name">{{item.furnaceName}}</text>
+          <text
+            wx:for="{{item.badges}}"
+            wx:for-item="b"
+            wx:key="text"
+            class="state-badge state-badge--{{b.styleKey}}"
+          >{{b.text}}</text>
+          <text class="rf-prod" wx:if="{{item.productsText}}">{{item.productsText}}</text>
+        </view>
+        <text class="rf-sum num">{{item.totalWeightKg}} kg</text>
+      </view>
+
+      <view class="rf-shift" wx:for="{{item.shifts}}" wx:for-item="s" wx:key="shift">
+        <view class="rf-shift-top">
+          <text class="muted">{{s.shiftName}} · {{s.leaderName || '-'}}</text>
+          <text class="num bold">{{s.totalWeightKg}} kg（{{s.recordCount}}笔）</text>
+        </view>
+        <view class="rf-items" wx:if="{{s.items.length > 0}}">
+          <block wx:for="{{s.items}}" wx:for-item="it" wx:key="index">
+            <text class="rf-switch" wx:if="{{it.kind === 'switch'}}">↓ {{it.label}} ↓</text>
+            <text class="rf-weight num" wx:else>{{it.weightKg}}</text>
+          </block>
+        </view>
+      </view>
+
+      <view class="rf-notes" wx:if="{{item.events.length > 0}}">
+        <view class="rf-note-item" wx:for="{{item.events}}" wx:for-item="ev" wx:key="_id">
+          <text class="num muted">{{ev.timeShort}}</text>
+          <text class="bold"> {{ev.eventType}}</text>
+          <text class="muted"> {{ev.detail || ev.productCode}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 视图 2：跨天批次 -->
+  <view class="card" wx:if="{{activeTab === 'runs'}}">
+    <view class="section-header">
+      <text class="section-title">跨天连续生产批次</text>
+      <text class="muted">自动累计</text>
+    </view>
+    <view wx:if="{{report.runSummaries.length === 0}}" class="empty-state">暂无生产批次数据</view>
+    <view class="run-row" wx:for="{{report.runSummaries}}" wx:key="runId">
+      <view class="run-top">
+        <view class="run-left">
+          <text class="bold">{{item.furnaceName}}</text>
+          <text class="rf-prod">{{item.productCode}}</text>
+          <text class="muted run-state">{{item.status === 'active' ? '进行中' : '已结批'}}</text>
+        </view>
+        <text class="run-kg num">{{item.totalWeightKg}} kg</text>
+      </view>
+      <text class="run-sub">{{item.summaryText}}</text>
+    </view>
+  </view>
+
+  <!-- 视图 3：炉温台账 -->
+  <view class="card" wx:if="{{activeTab === 'temp'}}">
+    <view class="section-header">
+      <text class="section-title">炉温巡检台账</text>
+      <text class="section-action" data-type="temperature" bindtap="onExportCsv">导出 CSV</text>
+    </view>
+
+    <view class="filter-gap">
+      <chip-selector
+        items="{{furnaceFilters}}"
+        value="{{tempFilter}}"
+        label-key="label"
+        value-key="value"
+        scrollable="{{true}}"
+        bind:change="onFilterChange"
+      />
+    </view>
+
+    <view wx:if="{{filteredTemps.length === 0}}" class="empty-state">当日暂无炉温巡检记录</view>
+    <view class="tmp-row" wx:for="{{filteredTemps}}" wx:key="_id">
+      <view class="tmp-top">
+        <view class="tmp-left">
+          <text class="bold">{{item.furnaceName}}</text>
+          <text
+            wx:if="{{item.statusBadge}}"
+            class="state-badge state-badge--{{item.statusBadge.styleKey}}"
+          >{{item.statusBadge.text}}</text>
+          <text class="rf-prod" wx:if="{{item.productCode}}">{{item.productCode}}</text>
+        </view>
+        <view class="tmp-right">
+          <text class="muted num">{{item.timeShort}}</text>
+          <text class="del-btn" data-id="{{item._id}}" data-col="temperature_records" bindtap="onDeleteItem">删</text>
+        </view>
+      </view>
+      <view class="tmp-grid">
+        <view class="tmp-cell">
+          <text class="muted tmp-k">实际温度</text>
+          <text class="tmp-v num">{{item.actualTemp !== null ? item.actualTemp + '℃' : '-'}}</text>
+        </view>
+        <view class="tmp-cell">
+          <text class="muted tmp-k">炉温</text>
+          <text class="tmp-v num">{{item.furnaceTemp !== null ? item.furnaceTemp + '℃' : '-'}}</text>
+        </view>
+        <view class="tmp-cell">
+          <text class="muted tmp-k">平均炉温</text>
+          <text class="tmp-v num">{{item.avgFurnaceTemp !== null ? item.avgFurnaceTemp + '℃' : '-'}}</text>
+        </view>
+      </view>
+      <view class="tmp-note muted" wx:if="{{item.extraParam || item.note}}">
+        <text wx:if="{{item.extraParam}}">参数 {{item.extraParam}}　</text>
+        <text wx:if="{{item.note}}">{{item.note}}</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 视图 4：工艺日志 -->
+  <view class="card" wx:if="{{activeTab === 'events'}}">
+    <view class="section-header">
+      <text class="section-title">当日工艺事件</text>
+      <text class="muted">共 {{report.events.length}} 条</text>
+    </view>
+    <view wx:if="{{report.events.length === 0}}" class="empty-state">当日暂无工艺事件</view>
+    <view class="ev-log" wx:for="{{report.events}}" wx:key="_id">
+      <view class="ev-log-top">
+        <view class="tmp-left">
+          <text class="num muted">{{item.timeShort}}</text>
+          <text class="bold">{{item.furnaceName}}</text>
+          <text class="rf-prod">{{item.eventType}}</text>
+        </view>
+        <text class="del-btn" data-id="{{item._id}}" data-col="process_events" bindtap="onDeleteItem">删</text>
+      </view>
+      <text class="ev-log-desc">{{item.detail || item.productCode || '-'}}</text>
+    </view>
+  </view>
+</view>

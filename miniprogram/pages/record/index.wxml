@@ -1,0 +1,98 @@
+<view class="page-container">
+  <!-- 由插件注册中心动态生成可用录入 Tab -->
+  <seg-tabs tabs="{{pluginTabs}}" active-id="{{activePluginId}}" bind:change="onPluginTabChange" />
+
+  <!-- 公共基础上下文：根据当前插件元数据按需显隐 -->
+  <view class="card">
+    <view class="form-row">
+      <view class="form-col">
+        <text class="form-label">归属生产日</text>
+        <picker mode="date" value="{{bizDate}}" bindchange="onBizDateChange">
+          <view class="picker-box">
+            <text class="num">{{bizDate}}</text>
+            <text class="muted">▾</text>
+          </view>
+        </picker>
+      </view>
+      <view class="form-col" wx:if="{{activePlugin.needsShift}}">
+        <text class="form-label">班次</text>
+        <view class="shift-row">
+          <view
+            class="shift-btn {{shift === item.code ? 'shift-btn--active' : ''}}"
+            wx:for="{{shifts}}"
+            wx:key="code"
+            data-code="{{item.code}}"
+            bindtap="onShiftChange"
+          >{{item.shortName}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="form-item" wx:if="{{activePlugin.needsLeader}}">
+      <text class="form-label">当班班组长</text>
+      <chip-selector items="{{staff}}" value="{{leaderName}}" label-key="name" value-key="name" bind:change="onLeaderChange" />
+    </view>
+  </view>
+
+  <!-- 产线与产品选择（当前插件需要窑炉时展示） -->
+  <view class="card" wx:if="{{activePlugin.needsFurnace}}">
+    <view class="form-item">
+      <text class="form-label">窑炉 / 产线</text>
+      <chip-selector
+        items="{{furnaces}}"
+        value="{{furnaceCode}}"
+        label-key="name"
+        value-key="code"
+        sub-key="currentProduct"
+        bind:change="onFurnaceChange"
+      />
+    </view>
+
+    <view class="form-item" wx:if="{{activePlugin.needsProduct}}">
+      <view class="prod-head">
+        <text class="form-label">产品型号</text>
+        <text class="prod-current" wx:if="{{currentFurnaceProduct}}">在产：{{currentFurnaceProduct}}</text>
+      </view>
+      <chip-selector
+        items="{{products}}"
+        value="{{productCode}}"
+        label-key="code"
+        value-key="code"
+        scrollable="{{true}}"
+        bind:change="onProductChange"
+      />
+      <input
+        class="form-input prod-input"
+        placeholder="或手动输入新型号（切换型号将自动记录转料）"
+        value="{{productCode}}"
+        bindinput="onProductInput"
+      />
+    </view>
+  </view>
+
+  <!-- 插件表单挂载区 -->
+  <record-output-form
+    wx:if="{{activePluginId === 'output'}}"
+    biz-date="{{bizDate}}"
+    furnace-name="{{selectedFurnaceName}}"
+    recent-list="{{recentOutputs}}"
+    recent-sum="{{recentOutputSum}}"
+    bind:submit="onPluginSubmit"
+    bind:delete="onDeleteOutput"
+  />
+  <record-temp-form
+    wx:if="{{activePluginId === 'temp'}}"
+    biz-date="{{bizDate}}"
+    bind:submit="onPluginSubmit"
+  />
+  <record-event-form
+    wx:if="{{activePluginId === 'event'}}"
+    biz-date="{{bizDate}}"
+    bind:submit="onPluginSubmit"
+  />
+  <record-energy-form
+    wx:if="{{activePluginId === 'energy'}}"
+    initial-gas="{{currentShiftGas}}"
+    bind:submit="onPluginSubmit"
+  />
+</view>

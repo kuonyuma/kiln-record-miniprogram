@@ -1,0 +1,56 @@
+<view class="sm-mask" wx:if="{{visible}}" bindtap="onClose">
+  <view class="sm-panel" catchtap="noop">
+    <view class="sm-header">
+      <view>
+        <text class="sm-title">{{furnace.furnaceName}} · 状态切换</text>
+        <view class="sm-sub">
+          <text>当前：</text>
+          <text wx:if="{{furnace.status === 'running'}}">{{furnace.currentProduct || '运行中'}}</text>
+          <text wx:else>停炉</text>
+        </view>
+      </view>
+      <view class="sm-close" bindtap="onClose">×</view>
+    </view>
+
+    <view class="form-item">
+      <text class="form-label">操作</text>
+      <chip-selector
+        items="{{actionOptions}}"
+        value="{{actionType}}"
+        label-key="label"
+        value-key="value"
+        bind:change="onActionChange"
+      />
+    </view>
+
+    <view class="form-item" wx:if="{{actionType !== 'stop'}}">
+      <text class="form-label">新产品型号</text>
+      <chip-selector
+        items="{{products}}"
+        value="{{newProduct}}"
+        label-key="code"
+        value-key="code"
+        scrollable="{{true}}"
+        bind:change="onPickProduct"
+      />
+      <input
+        class="form-input sm-input"
+        placeholder="或手动输入新型号，如 H-1002"
+        value="{{newProduct}}"
+        bindinput="onInputProduct"
+      />
+    </view>
+
+    <view class="form-item">
+      <text class="form-label">工艺说明（选填）</text>
+      <input
+        class="form-input"
+        placeholder="如：14:20加料，14:40开火"
+        value="{{detail}}"
+        bindinput="onInputDetail"
+      />
+    </view>
+
+    <button class="btn btn-primary" bindtap="onConfirm">确认提交</button>
+  </view>
+</view>

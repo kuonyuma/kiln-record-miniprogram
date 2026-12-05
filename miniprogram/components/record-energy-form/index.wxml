@@ -1,0 +1,46 @@
+<view class="card">
+  <view class="form-item">
+    <text class="form-label">录入方式</text>
+    <chip-selector
+      items="{{modeOptions}}"
+      value="{{inputMode}}"
+      label-key="label"
+      value-key="value"
+      bind:change="onModeChange"
+    />
+  </view>
+
+  <view class="form-item" wx:if="{{inputMode === 'direct'}}">
+    <text class="form-label">本班天然气消耗 (m³)</text>
+    <input
+      class="form-input form-input-lg num"
+      type="digit"
+      placeholder="如 2435"
+      value="{{gasM3}}"
+      bindinput="onGasInput"
+    />
+  </view>
+
+  <view wx:else>
+    <view class="form-row">
+      <view class="form-col">
+        <text class="form-label">起表读数</text>
+        <input class="form-input num" type="digit" placeholder="交班前" value="{{meterStart}}" data-field="meterStart" bindinput="onMeterInput" />
+      </view>
+      <view class="form-col">
+        <text class="form-label">止表读数</text>
+        <input class="form-input num" type="digit" placeholder="交班后" value="{{meterEnd}}" data-field="meterEnd" bindinput="onMeterInput" />
+      </view>
+    </view>
+    <view class="ref-calc">
+      自动计算消耗：<text class="ref-calc-num num">{{gasM3 || 0}} m³</text>
+    </view>
+  </view>
+
+  <view class="form-item">
+    <text class="form-label">备注（选填）</text>
+    <input class="form-input" placeholder="如表计更换等说明" value="{{note}}" bindinput="onNoteInput" />
+  </view>
+
+  <button class="btn btn-primary" bindtap="onSubmit">保存本班天然气</button>
+</view>

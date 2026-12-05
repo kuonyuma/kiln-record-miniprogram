@@ -1,0 +1,93 @@
+.status-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 20rpx;
+  margin-bottom: 16rpx;
+  background: #e9eff7;
+  border: 1rpx solid #d4dfee;
+  border-radius: 14rpx;
+  font-size: 24rpx;
+  color: #334155;
+}
+
+.status-pill-left {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.pill-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+}
+
+.pill-dot--cloud {
+  background: #16a34a;
+}
+
+.pill-dot--local {
+  background: #d97706;
+}
+
+/* 顶部总览主卡：深炭蓝高对比，首屏第一视觉焦点 */
+.kpi-card {
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  border-color: #0f172a;
+  padding: 28rpx 26rpx 22rpx;
+  color: #ffffff;
+}
+
+.kpi-main {
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: 22rpx;
+  border-bottom: 1rpx solid rgba(255, 255, 255, 0.14);
+}
+
+.kpi-block {
+  display: flex;
+  flex-direction: column;
+}
+
+.kpi-block--right {
+  text-align: right;
+}
+
+.kpi-label {
+  font-size: 23rpx;
+  color: #cbd5e1;
+  margin-bottom: 6rpx;
+}
+
+.kpi-big {
+  font-size: 48rpx;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -1rpx;
+}
+
+.kpi-shifts {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 18rpx;
+}
+
+.kpi-shift {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.ks-name {
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+.ks-val {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #f8fafc;
+}

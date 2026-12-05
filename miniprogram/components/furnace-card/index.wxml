@@ -1,0 +1,35 @@
+<view class="fc-card fc-card--{{cardTone}}">
+  <view class="fc-head">
+    <view class="fc-title-row">
+      <text class="fc-name">{{furnace.furnaceName}}</text>
+      <!-- 状态徽章紧跟炉号之后，字号小于炉号，不同状态采用截然不同色相 -->
+      <text
+        wx:for="{{badges}}"
+        wx:key="text"
+        class="state-badge state-badge--{{item.styleKey}}"
+      >{{item.text}}</text>
+      <text class="fc-product" wx:if="{{furnace.currentProduct}}">{{furnace.currentProduct}}</text>
+    </view>
+    <view class="fc-total">
+      <text class="fc-total-num num">{{furnace.totalWeightKg}}</text>
+      <text class="fc-unit">kg</text>
+    </view>
+  </view>
+
+  <!-- 三班小计：白底小格与有色卡片形成清晰反差 -->
+  <view class="fc-shifts">
+    <view class="fc-shift" wx:for="{{furnace.shifts}}" wx:key="shift">
+      <text class="fc-shift-label">{{item.shortName}}</text>
+      <text class="fc-shift-val num">{{item.totalWeightKg}}</text>
+    </view>
+  </view>
+
+  <!-- 底部操作栏 -->
+  <view class="fc-actions">
+    <view class="fc-action fc-action--primary" data-tab="output" bindtap="onQuickRecord">+ 记产量</view>
+    <view class="fc-divider" wx:if="{{showTemp}}"></view>
+    <view class="fc-action" wx:if="{{showTemp}}" data-tab="temp" bindtap="onQuickRecord">+ 记温度</view>
+    <view class="fc-divider"></view>
+    <view class="fc-action" bindtap="onSwitchState">转料 / 状态</view>
+  </view>
+</view>

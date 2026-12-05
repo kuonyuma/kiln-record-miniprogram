@@ -1,0 +1,9 @@
+<view class="st-wrap" wx:if="{{tabs.length > 0}}">
+  <view
+    class="st-item {{activeId === item.id ? 'st-item--active' : ''}}"
+    wx:for="{{tabs}}"
+    wx:key="id"
+    data-id="{{item.id}}"
+    bindtap="onSelect"
+  >{{item.title}}</view>
+</view>

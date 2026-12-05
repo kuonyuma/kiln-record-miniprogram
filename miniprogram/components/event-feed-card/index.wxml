@@ -1,0 +1,114 @@
+<view class="card efc-card">
+  <!-- 头部：点击标题区可直接打开综合动态二级弹窗 -->
+  <view class="section-header">
+    <view class="efc-title-wrap" bindtap="openDrawer">
+      <text class="section-title">今日动态</text>
+      <text class="efc-count num" wx:if="{{totalCount > 0}}">{{totalCount}}</text>
+    </view>
+    <text class="section-action" wx:if="{{showAddEvent}}" bindtap="onAdd">+ 记事件</text>
+  </view>
+
+  <view wx:if="{{totalCount === 0}}" class="empty-state" bindtap="openDrawer">当日暂无生产动态</view>
+
+  <!-- 默认最多展示 maxVisible 条最新动态（最新 2 分钟内事件高亮强调） -->
+  <view wx:else bindtap="openDrawer">
+    <view
+      class="efc-row {{item.isHighlighted ? 'efc-row--fresh' : ''}}"
+      wx:for="{{previewItems}}"
+      wx:key="_id"
+    >
+      <view class="efc-fresh-dot" wx:if="{{item.isHighlighted}}"></view>
+      <text class="efc-time num">{{item.timeShort}}</text>
+      <text class="efc-furnace">{{item.furnaceName}}</text>
+      <text class="state-badge state-badge--{{item.badgeKey}}">{{item.tagText}}</text>
+      <text class="efc-desc">{{item.summary}}</text>
+      <text class="efc-fresh-pill" wx:if="{{item.isHighlighted}}">刚刚</text>
+    </view>
+
+    <view class="efc-footer" wx:if="{{hasMore}}">
+      <text>查看全部 {{totalCount}} 条动态（还有 {{hiddenCount}} 条）›</text>
+    </view>
+    <view class="efc-footer efc-footer--subtle" wx:else>
+      <text>点击查看全部动态 ›</text>
+    </view>
+  </view>
+</view>
+
+<!-- 二级抽屉界面：暖米纸灰底，默认展示全部，点击「筛选」展开 -->
+<view class="efc-layer" wx:if="{{drawerVisible}}">
+  <view class="efc-backdrop" bindtap="closeDrawer" catchtouchmove="noop"></view>
+  <view class="efc-drawer">
+    <view class="efc-drawer-head" catchtouchmove="noop">
+      <view>
+        <text class="efc-drawer-title">今日生产动态</text>
+        <text class="efc-drawer-sub">
+          共 {{totalCount}} 条<text wx:if="{{hasActiveFilter}}"> · 已筛选：{{activeFilterText}}（{{modalItems.length}} 条）</text>
+        </text>
+      </view>
+      <view class="efc-drawer-ops">
+        <view
+          class="efc-filter-btn {{hasActiveFilter || filterExpanded ? 'efc-filter-btn--active' : ''}}"
+          bindtap="toggleFilterPanel"
+        >
+          <text>筛选</text>
+          <text class="efc-filter-arrow">{{filterExpanded ? '▴' : '▾'}}</text>
+        </view>
+        <text class="section-action" wx:if="{{showAddEvent}}" bindtap="onAddFromDrawer">+ 记事件</text>
+        <view class="efc-close" bindtap="closeDrawer">×</view>
+      </view>
+    </view>
+
+    <!-- 合并折叠筛选面板：点击「筛选」后展开，默认收起 -->
+    <view class="efc-filter-panel" wx:if="{{filterExpanded}}" catchtouchmove="noop">
+      <view class="efc-filter-group">
+        <text class="efc-filter-label">按类型</text>
+        <chip-selector
+          items="{{categoryFilters}}"
+          value="{{selectedCategory}}"
+          label-key="label"
+          value-key="value"
+          bind:change="onCategoryChange"
+        />
+      </view>
+
+      <view class="efc-filter-group" wx:if="{{furnaceFilters.length > 1}}">
+        <text class="efc-filter-label">按窑炉</text>
+        <chip-selector
+          items="{{furnaceFilters}}"
+          value="{{selectedFurnace}}"
+          label-key="label"
+          value-key="value"
+          bind:change="onFurnaceChange"
+        />
+      </view>
+
+      <view class="efc-filter-foot">
+        <text class="efc-reset-btn" bindtap="onResetFilters">重置全部</text>
+        <view class="efc-done-btn" bindtap="toggleFilterPanel">完成（{{modalItems.length}} 条）</view>
+      </view>
+    </view>
+
+    <scroll-view scroll-y enhanced="{{true}}" bounces="{{false}}" class="efc-scroll">
+      <view wx:if="{{modalItems.length === 0}}" class="efc-empty">
+        <text>{{selectedFurnaceLabel || '当日'}}暂无{{selectedCategoryLabel || '生产'}}动态</text>
+      </view>
+      <view
+        class="efc-detail-item {{item.isHighlighted ? 'efc-detail-item--fresh' : ''}}"
+        wx:for="{{modalItems}}"
+        wx:key="_id"
+      >
+        <view class="efc-detail-top">
+          <view class="efc-detail-left">
+            <view class="efc-fresh-dot" wx:if="{{item.isHighlighted}}"></view>
+            <text class="efc-time num">{{item.timeShort}}</text>
+            <text class="efc-furnace">{{item.furnaceName}}</text>
+            <text class="state-badge state-badge--{{item.badgeKey}}">{{item.tagText}}</text>
+            <text class="efc-fresh-pill" wx:if="{{item.isHighlighted}}">刚刚</text>
+          </view>
+          <text class="efc-prod" wx:if="{{item.productCode}}">{{item.productCode}}</text>
+        </view>
+        <text class="efc-detail-body">{{item.summary}}</text>
+      </view>
+    </scroll-view>
+  </view>
+</view>

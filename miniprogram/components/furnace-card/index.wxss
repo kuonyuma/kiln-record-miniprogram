@@ -1,0 +1,137 @@
+.fc-card {
+  border-radius: 20rpx;
+  margin-bottom: 20rpx;
+  overflow: hidden;
+  border: 1rpx solid #bfe0cb;
+  background: #e7f4ec;
+}
+
+/* 不同炉况赋予清晰的非白卡片底色 */
+.fc-card--running {
+  background: #e7f4ec;
+  border-color: #bfe0cb;
+}
+
+.fc-card--stopped {
+  background: #e6e9ef;
+  border-color: #cbd2dc;
+}
+
+.fc-card--amber {
+  background: #fef5e3;
+  border-color: #f3ce88;
+}
+
+.fc-card--danger {
+  background: #fdecec;
+  border-color: #f5b4b4;
+}
+
+.fc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 24rpx 24rpx 16rpx;
+}
+
+.fc-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  flex: 1;
+}
+
+.fc-name {
+  font-size: 34rpx;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+.fc-product {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #1e293b;
+  background: #ffffff;
+  border: 1rpx solid #cbd5e1;
+  padding: 2rpx 14rpx;
+  border-radius: 8rpx;
+  white-space: nowrap;
+}
+
+.fc-total {
+  display: flex;
+  align-items: baseline;
+  gap: 4rpx;
+  flex-shrink: 0;
+}
+
+.fc-total-num {
+  font-size: 36rpx;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.fc-unit {
+  font-size: 22rpx;
+  color: #64748b;
+}
+
+.fc-shifts {
+  display: flex;
+  gap: 12rpx;
+  padding: 0 24rpx 20rpx;
+}
+
+.fc-shift {
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #ffffff;
+  border-radius: 10rpx;
+  padding: 10rpx 14rpx;
+}
+
+.fc-shift-label {
+  font-size: 22rpx;
+  color: #64748b;
+}
+
+.fc-shift-val {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.fc-actions {
+  display: flex;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.58);
+  border-top: 1rpx solid rgba(15, 23, 42, 0.08);
+  height: 78rpx;
+}
+
+.fc-action {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #334155;
+}
+
+.fc-action--primary {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.fc-divider {
+  width: 1rpx;
+  height: 28rpx;
+  background: rgba(15, 23, 42, 0.14);
+}

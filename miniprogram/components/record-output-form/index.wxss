@@ -1,0 +1,45 @@
+.rof-submit {
+  margin-top: 8rpx;
+}
+
+.rof-recent {
+  margin-top: 28rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx solid #f1f5f9;
+}
+
+.rof-recent-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 24rpx;
+  margin-bottom: 14rpx;
+}
+
+.rof-sum {
+  font-weight: 700;
+  color: #111827;
+}
+
+.rof-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.rof-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 10rpx;
+  padding: 8rpx 14rpx;
+  background: #ffffff;
+  border: 1rpx solid #cbd5e1;
+  border-radius: 10rpx;
+  font-size: 23rpx;
+  color: #1e293b;
+}
+
+.rof-del {
+  color: #dc2626;
+  font-weight: 700;
+  padding: 0 4rpx;
+}

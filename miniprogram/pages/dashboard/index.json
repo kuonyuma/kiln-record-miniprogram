@@ -1,0 +1,10 @@
+{
+  "navigationBarTitleText": "产线看板",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "date-switcher": "../../components/date-switcher/index",
+    "furnace-card": "../../components/furnace-card/index",
+    "event-feed-card": "../../components/event-feed-card/index",
+    "switch-modal": "../../components/switch-modal/index"
+  }
+}

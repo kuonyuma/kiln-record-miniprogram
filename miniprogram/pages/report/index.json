@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "统计报表",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "date-switcher": "../../components/date-switcher/index",
+    "seg-tabs": "../../components/seg-tabs/index",
+    "chip-selector": "../../components/chip-selector/index"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "navigationBarTitleText": "快捷录入",
+  "usingComponents": {
+    "seg-tabs": "../../components/seg-tabs/index",
+    "chip-selector": "../../components/chip-selector/index",
+    "record-output-form": "../../components/record-output-form/index",
+    "record-temp-form": "../../components/record-temp-form/index",
+    "record-event-form": "../../components/record-event-form/index",
+    "record-energy-form": "../../components/record-energy-form/index"
+  }
+}

@@ -1,0 +1,95 @@
+<view class="page-container">
+  <!-- 插件化模块开关 -->
+  <view class="card">
+    <view class="section-header">
+      <text class="section-title">功能插件管理</text>
+      <text class="muted">按需启停记录模块</text>
+    </view>
+    <view class="plugin-row" wx:for="{{plugins}}" wx:key="id">
+      <view class="plugin-info">
+        <view class="plugin-title-row">
+          <text class="plugin-name">{{item.title}}</text>
+          <text class="plugin-badge" wx:if="{{item.required}}">核心</text>
+        </view>
+        <text class="plugin-desc">{{item.description}}</text>
+      </view>
+      <switch
+        checked="{{item.enabled}}"
+        disabled="{{item.required}}"
+        color="#111827"
+        data-id="{{item.id}}"
+        bindchange="onTogglePlugin"
+      />
+    </view>
+  </view>
+
+  <!-- 微信云开发接入 -->
+  <view class="card">
+    <view class="section-header">
+      <text class="section-title">存储驱动与云开发</text>
+      <text class="muted">{{modeInfo.label}}</text>
+    </view>
+    <view class="guide-box">
+      <view>1. 开启云开发后复制环境 ID，填入 miniprogram/app.js 的 env；</view>
+      <view>2. 右键 cloudfunctions/productionService 选择上传并部署；</view>
+      <view>3. 点击下方「初始化云端集合」自动建表并写入默认配置。</view>
+    </view>
+    <view class="btn-row">
+      <button class="btn btn-sm btn-primary flex-1" bindtap="onInitCloud">初始化云端集合</button>
+      <button class="btn btn-sm btn-secondary flex-1" bindtap="onResetDemo" wx:if="{{modeInfo.mode === 'local'}}">
+        重置演示数据
+      </button>
+    </view>
+  </view>
+
+  <!-- 窑炉 / 产线 -->
+  <view class="card">
+    <view class="section-header">
+      <text class="section-title">窑炉 / 产线</text>
+      <text class="muted">{{furnaces.length}} 台</text>
+    </view>
+    <view class="tag-list">
+      <view class="mini-tag" wx:for="{{furnaces}}" wx:key="code">{{item.name}}</view>
+    </view>
+    <view class="add-row">
+      <input class="form-input flex-1" placeholder="新增窑炉，如 6号炉" value="{{newFurnaceName}}" data-field="newFurnaceName" bindinput="onInput" />
+      <button class="btn btn-sm btn-primary add-btn" bindtap="onAddFurnace">添加</button>
+    </view>
+  </view>
+
+  <!-- 产品型号 -->
+  <view class="card">
+    <view class="section-header">
+      <text class="section-title">产品型号字典</text>
+      <text class="muted">点 × 隐藏</text>
+    </view>
+    <view class="tag-list">
+      <view class="mini-tag" wx:for="{{products}}" wx:key="_id">
+        <text>{{item.code}}</text>
+        <text class="mini-x" data-id="{{item._id}}" data-label="{{item.code}}" data-entity="product" bindtap="onRemoveItem">×</text>
+      </view>
+    </view>
+    <view class="add-row">
+      <input class="form-input flex-1" placeholder="新增产品型号，如 H-999" value="{{newProductCode}}" data-field="newProductCode" bindinput="onInput" />
+      <button class="btn btn-sm btn-primary add-btn" bindtap="onAddProduct">添加</button>
+    </view>
+  </view>
+
+  <!-- 班组长名单 -->
+  <view class="card">
+    <view class="section-header">
+      <text class="section-title">班组长名单</text>
+      <text class="muted">点 × 移除</text>
+    </view>
+    <view class="tag-list">
+      <view class="mini-tag" wx:for="{{staff}}" wx:key="_id">
+        <text>{{item.name}}</text>
+        <text class="mini-x" data-id="{{item._id}}" data-label="{{item.name}}" data-entity="staff" bindtap="onRemoveItem">×</text>
+      </view>
+    </view>
+    <view class="add-row">
+      <input class="form-input flex-1" placeholder="新增班组长姓名" value="{{newStaffName}}" data-field="newStaffName" bindinput="onInput" />
+      <button class="btn btn-sm btn-primary add-btn" bindtap="onAddStaff">添加</button>
+    </view>
+  </view>
+</view>

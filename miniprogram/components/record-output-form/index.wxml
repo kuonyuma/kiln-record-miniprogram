@@ -1,0 +1,48 @@
+<view class="card">
+  <view class="form-item">
+    <text class="form-label">单笔称重重量 (kg)</text>
+    <input
+      class="form-input form-input-lg num"
+      type="digit"
+      placeholder="输入重量，如 744"
+      value="{{weightKg}}"
+      bindinput="onWeightInput"
+    />
+  </view>
+
+  <view class="form-row">
+    <view class="form-col">
+      <text class="form-label">称重时间</text>
+      <picker mode="time" value="{{timeStr}}" bindchange="onTimeChange">
+        <view class="picker-box">
+          <text class="num">{{timeStr}}</text>
+          <text class="muted">▾</text>
+        </view>
+      </picker>
+    </view>
+    <view class="form-col form-col--wide">
+      <text class="form-label">备注（选填）</text>
+      <input
+        class="form-input"
+        placeholder="尾料或异常说明"
+        value="{{note}}"
+        bindinput="onNoteInput"
+      />
+    </view>
+  </view>
+
+  <button class="btn btn-primary rof-submit" bindtap="onSubmit">保存并继续录下一笔</button>
+
+  <view class="rof-recent" wx:if="{{recentList.length > 0}}">
+    <view class="rof-recent-head">
+      <text class="muted">{{furnaceName}} 当日已录 {{recentList.length}} 笔</text>
+      <text class="rof-sum num">合计 {{recentSum}} kg</text>
+    </view>
+    <view class="rof-tags">
+      <view class="rof-tag" wx:for="{{recentList}}" wx:key="_id">
+        <text class="num">{{item.shiftShort}} · {{item.productCode}} · {{item.weightKg}}</text>
+        <text class="rof-del" data-id="{{item._id}}" bindtap="onDelete">×</text>
+      </view>
+    </view>
+  </view>
+</view>

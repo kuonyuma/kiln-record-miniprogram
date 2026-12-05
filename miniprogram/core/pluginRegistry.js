@@ -1,0 +1,104 @@
+const STORAGE_KEY = "kiln_plugin_overrides_v1";
+
+/**
+ * 插件注册中心：
+ * 统一管理记录类型插件与报表视图插件，支持热插拔与本地开关持久化。
+ */
+class PluginRegistry {
+  constructor() {
+    this.plugins = new Map();
+    this.overrides = {};
+    this.loaded = false;
+  }
+
+  _ensureOverridesLoaded() {
+    if (this.loaded) return;
+    this.loaded = true;
+    try {
+      if (typeof wx !== "undefined" && wx.getStorageSync) {
+        this.overrides = wx.getStorageSync(STORAGE_KEY) || {};
+      }
+    } catch (_) {
+      this.overrides = {};
+    }
+  }
+
+  _saveOverrides() {
+    try {
+      if (typeof wx !== "undefined" && wx.setStorageSync) {
+        wx.setStorageSync(STORAGE_KEY, this.overrides);
+      }
+    } catch (_) {
+      // 非小程序环境忽略持久化
+    }
+  }
+
+  register(plugin) {
+    if (!plugin || !plugin.id) {
+      throw new Error("插件必须包含唯一的 id");
+    }
+    this.plugins.set(plugin.id, {
+      order: 100,
+      defaultEnabled: true,
+      required: false,
+      needsFurnace: true,
+      needsShift: true,
+      needsLeader: false,
+      reportTabs: [],
+      ...plugin,
+    });
+    return this;
+  }
+
+  isEnabled(id) {
+    this._ensureOverridesLoaded();
+    const plugin = this.plugins.get(id);
+    if (!plugin) return false;
+    if (plugin.required) return true;
+    if (typeof this.overrides[id] === "boolean") {
+      return this.overrides[id];
+    }
+    return plugin.defaultEnabled !== false;
+  }
+
+  setEnabled(id, enabled) {
+    this._ensureOverridesLoaded();
+    const plugin = this.plugins.get(id);
+    if (!plugin || plugin.required) return false;
+    this.overrides[id] = Boolean(enabled);
+    this._saveOverrides();
+    return true;
+  }
+
+  listAll() {
+    this._ensureOverridesLoaded();
+    return Array.from(this.plugins.values())
+      .sort((a, b) => a.order - b.order)
+      .map((p) => ({
+        ...p,
+        enabled: this.isEnabled(p.id),
+      }));
+  }
+
+  listEnabled() {
+    return this.listAll().filter((p) => p.enabled);
+  }
+
+  get(id) {
+    const plugin = this.plugins.get(id);
+    if (!plugin) return null;
+    return { ...plugin, enabled: this.isEnabled(id) };
+  }
+
+  listReportTabs() {
+    const tabs = [];
+    this.listEnabled().forEach((plugin) => {
+      (plugin.reportTabs || []).forEach((tab) => {
+        tabs.push({ ...tab, pluginId: plugin.id });
+      });
+    });
+    return tabs.sort((a, b) => (a.order || 100) - (b.order || 100));
+  }
+}
+
+module.exports = new PluginRegistry();

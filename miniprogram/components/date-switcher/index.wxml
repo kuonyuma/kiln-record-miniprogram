@@ -1,0 +1,7 @@
+<view class="ds-bar">
+  <view class="ds-arrow" bindtap="onPrev">‹</view>
+  <picker mode="date" value="{{value}}" bindchange="onPick">
+    <view class="ds-date">{{value}}</view>
+  </picker>
+  <view class="ds-arrow" bindtap="onNext">›</view>
+</view>

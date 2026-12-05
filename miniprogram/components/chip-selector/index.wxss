@@ -1,0 +1,39 @@
+.cs-scroll {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.cs-inline {
+  display: inline-flex;
+  gap: 12rpx;
+}
+
+.cs-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.cs-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 12rpx 22rpx;
+  border-radius: 12rpx;
+  background: #ffffff;
+  color: #334155;
+  font-size: 25rpx;
+  border: 1rpx solid #cbd5e1;
+}
+
+.cs-chip--active {
+  background: #1e293b;
+  color: #ffffff;
+  border-color: #1e293b;
+  font-weight: 600;
+}
+
+.cs-sub {
+  font-size: 22rpx;
+  opacity: 0.72;
+  margin-left: 2rpx;
+}

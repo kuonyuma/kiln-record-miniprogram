@@ -1,0 +1,26 @@
+<scroll-view wx:if="{{scrollable}}" scroll-x class="cs-scroll">
+  <view class="cs-inline">
+    <view
+      class="cs-chip {{value === item.val ? 'cs-chip--active' : ''}}"
+      wx:for="{{normalized}}"
+      wx:key="val"
+      data-val="{{item.val}}"
+      bindtap="onPick"
+    >
+      <text>{{item.label}}</text>
+      <text class="cs-sub" wx:if="{{item.sub}}">·{{item.sub}}</text>
+    </view>
+  </view>
+</scroll-view>
+<view wx:else class="cs-wrap">
+  <view
+    class="cs-chip {{value === item.val ? 'cs-chip--active' : ''}}"
+    wx:for="{{normalized}}"
+    wx:key="val"
+    data-val="{{item.val}}"
+    bindtap="onPick"
+  >
+    <text>{{item.label}}</text>
+    <text class="cs-sub" wx:if="{{item.sub}}">·{{item.sub}}</text>
+  </view>
+</view>

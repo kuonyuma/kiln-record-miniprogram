@@ -1,0 +1,44 @@
+<view class="card">
+  <view class="form-item">
+    <text class="form-label">巡检时间</text>
+    <picker mode="time" value="{{timeStr}}" bindchange="onTimeChange">
+      <view class="picker-box">
+        <text class="num">{{timeStr}}</text>
+        <text class="muted">▾</text>
+      </view>
+    </picker>
+  </view>
+
+  <view class="rtf-grid">
+    <view class="rtf-col">
+      <text class="form-label">实际温度 (℃)</text>
+      <input class="form-input num" type="digit" placeholder="1059" value="{{actualTemp}}" data-field="actualTemp" bindinput="onFieldInput" />
+    </view>
+    <view class="rtf-col">
+      <text class="form-label">炉温 (℃)</text>
+      <input class="form-input num" type="digit" placeholder="1048" value="{{furnaceTemp}}" data-field="furnaceTemp" bindinput="onFieldInput" />
+    </view>
+    <view class="rtf-col">
+      <text class="form-label">平均炉温 (℃)</text>
+      <input class="form-input num" type="digit" placeholder="1044" value="{{avgFurnaceTemp}}" data-field="avgFurnaceTemp" bindinput="onFieldInput" />
+    </view>
+  </view>
+
+  <view class="form-item">
+    <text class="form-label">炉况标签</text>
+    <chip-selector items="{{statusTags}}" value="{{statusTag}}" bind:change="onTagChange" />
+  </view>
+
+  <view class="form-row">
+    <view class="form-col">
+      <text class="form-label">附加参数（选填）</text>
+      <input class="form-input" placeholder="如压力/频率" value="{{extraParam}}" data-field="extraParam" bindinput="onFieldInput" />
+    </view>
+    <view class="form-col form-col--wide">
+      <text class="form-label">备注（选填）</text>
+      <input class="form-input" placeholder="如转料、堵料说明" value="{{note}}" data-field="note" bindinput="onFieldInput" />
+    </view>
+  </view>
+
+  <button class="btn btn-primary" bindtap="onSubmit">保存炉温记录</button>
+</view>
