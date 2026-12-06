@@ -1,10 +1,11 @@
-const { roundNumber } = require("../../utils/reportCalc");
+const { roundNumber } = require("../../shared/reportCalc");
 const ui = require("../../utils/ui");
 
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
     initialGas: { type: String, value: "" },
+    resetToken: { type: Number, value: 0 },
   },
   data: {
     inputMode: "direct",
@@ -20,6 +21,11 @@ Component({
   observers: {
     initialGas(val) {
       this.setData({ gasM3: val || "" });
+    },
+    resetToken(token) {
+      if (token > 0) {
+        this.setData({ meterStart: "", meterEnd: "", note: "" });
+      }
     },
   },
   methods: {

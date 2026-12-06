@@ -1,8 +1,8 @@
 const dataService = require("../../core/dataService");
+const { consumeRecordIntent } = require("../../core/navigationIntent");
 const { registry } = require("../../plugins/index");
-const { COLLECTIONS, SHIFTS } = require("../../utils/constants");
-const { inferBizDateAndShift } = require("../../utils/date");
-const { roundNumber } = require("../../utils/reportCalc");
+const { SHIFTS } = require("../../shared/constants");
+const { inferBizDateAndShift } = require("../../shared/date");
 const ui = require("../../utils/ui");
 
 Page({
@@ -10,10 +10,11 @@ Page({
     pluginTabs: [],
     activePluginId: "output",
     activePlugin: {},
+    formResetToken: 0,
 
     bizDate: "",
     shift: "day",
-    leaderName: "阳长发",
+    leaderName: SHIFTS[0].defaultLeader,
     shifts: SHIFTS,
 
     furnaces: [],
@@ -38,16 +39,15 @@ Page({
 
   async onShow() {
     this.syncPlugins();
-    const app = getApp();
-    const intent = app.globalData.pendingRecordIntent;
+    const intent = consumeRecordIntent();
     if (intent) {
-      app.globalData.pendingRecordIntent = null;
       const patch = {};
       if (intent.bizDate) patch.bizDate = intent.bizDate;
       if (intent.furnaceCode) patch.furnaceCode = intent.furnaceCode;
-      if (intent.tab && registry.isEnabled(intent.tab)) {
-        patch.activePluginId = intent.tab;
-        patch.activePlugin = registry.get(intent.tab);
+      const targetPluginId = intent.pluginId || intent.tab;
+      if (targetPluginId && registry.isEnabled(targetPluginId)) {
+        patch.activePluginId = targetPluginId;
+        patch.activePlugin = registry.get(targetPluginId);
       }
       this.setData(patch);
     }
@@ -95,25 +95,19 @@ Page({
   },
 
   async loadDailyHints() {
+    const hintPlugins = registry
+      .listEnabled()
+      .filter((p) => typeof p.extractRecordHints === "function");
+    if (hintPlugins.length === 0) return;
+
     try {
       const report = await dataService.getDailyReport(this.data.bizDate);
-      const fr = (report.furnaceReports || []).find((f) => f.furnaceCode === this.data.furnaceCode);
-      const recentOutputs = [];
-      if (fr && fr.shifts) {
-        fr.shifts.forEach((s) => {
-          s.items.forEach((it) => {
-            if (it.kind === "weight") {
-              recentOutputs.push({ _id: it._id, shiftShort: s.shortName, productCode: it.productCode, weightKg: it.weightKg });
-            }
-          });
-        });
-      }
-      const shiftSummary = (report.shiftSummaries || []).find((s) => s.code === this.data.shift);
-      this.setData({
-        recentOutputs,
-        recentOutputSum: roundNumber(recentOutputs.reduce((sum, r) => sum + Number(r.weightKg || 0), 0)),
-        currentShiftGas: shiftSummary && shiftSummary.gasM3 > 0 ? String(shiftSummary.gasM3) : "",
+      const ctx = { furnaceCode: this.data.furnaceCode, shift: this.data.shift };
+      const patch = {};
+      hintPlugins.forEach((p) => {
+        Object.assign(patch, p.extractRecordHints(report, ctx) || {});
       });
+      this.setData(patch);
     } catch (_) {
       // 忽略辅助回显错误
     }
@@ -169,7 +163,7 @@ Page({
   },
 
   async onPluginSubmit(e) {
-    const { pluginId, payload, reset } = e.detail;
+    const { pluginId, payload } = e.detail;
     const plugin = registry.get(pluginId);
     if (!plugin || typeof plugin.submit !== "function") return;
 
@@ -177,7 +171,7 @@ Page({
       ui.toast("请选择窑炉");
       return;
     }
-    if (plugin.needsProduct && pluginId === "output" && !this.data.productCode.trim()) {
+    if (plugin.needsProduct && plugin.productRequired && !this.data.productCode.trim()) {
       ui.toast("请选择或输入产品型号");
       return;
     }
@@ -194,18 +188,22 @@ Page({
     try {
       await ui.withLoading("正在保存...", () => plugin.submit(fullPayload));
       ui.success("已保存");
-      if (typeof reset === "function") reset();
+      this.setData({ formResetToken: this.data.formResetToken + 1 });
       await this.loadContext();
     } catch (err) {
       ui.toast(err.message || "保存失败");
     }
   },
 
-  async onDeleteOutput(e) {
-    const ok = await ui.confirm("撤销记录", "确定删除这条称重记录？");
+  async onDeleteRecord(e) {
+    const { pluginId, id } = e.detail;
+    const plugin = registry.get(pluginId);
+    if (!plugin || !plugin.collection) return;
+
+    const ok = await ui.confirm("撤销记录", "确定删除这条记录？");
     if (!ok) return;
     try {
-      await dataService.deleteRecord(COLLECTIONS.OUTPUTS, e.detail.id);
+      await dataService.deleteRecord(plugin.collection, id);
       ui.success("已删除");
       await this.loadDailyHints();
     } catch (err) {

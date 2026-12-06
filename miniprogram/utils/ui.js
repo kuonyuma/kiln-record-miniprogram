@@ -6,6 +6,17 @@ function success(title) {
   wx.showToast({ title, icon: "success" });
 }
 
+function alert(title, content) {
+  return new Promise((resolve) => {
+    wx.showModal({
+      title,
+      content,
+      showCancel: false,
+      complete: () => resolve(),
+    });
+  });
+}
+
 function confirm(title, content) {
   return new Promise((resolve) => {
     wx.showModal({
@@ -29,6 +40,7 @@ async function withLoading(title, taskFn) {
 module.exports = {
   toast,
   success,
+  alert,
   confirm,
   withLoading,
 };

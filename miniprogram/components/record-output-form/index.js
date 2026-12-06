@@ -1,4 +1,5 @@
-const { formatTime } = require("../../utils/date");
+const { WEIGHT_WARN_MAX } = require("../../shared/constants");
+const { formatTime, composeBizDateTime } = require("../../shared/date");
 const ui = require("../../utils/ui");
 
 Component({
@@ -8,6 +9,7 @@ Component({
     furnaceName: { type: String, value: "" },
     recentList: { type: Array, value: [] },
     recentSum: { type: Number, value: 0 },
+    resetToken: { type: Number, value: 0 },
   },
   data: {
     weightKg: "",
@@ -17,6 +19,13 @@ Component({
   lifetimes: {
     attached() {
       this.setData({ timeStr: formatTime(new Date()) });
+    },
+  },
+  observers: {
+    resetToken(token) {
+      if (token > 0) {
+        this.setData({ weightKg: "", note: "", timeStr: formatTime(new Date()) });
+      }
     },
   },
   methods: {
@@ -35,7 +44,7 @@ Component({
         ui.toast("请输入大于 0 的称重重量");
         return;
       }
-      if (weight > 5000) {
+      if (weight > WEIGHT_WARN_MAX) {
         const ok = await ui.confirm("数值较大确认", `单笔重量为 ${weight} kg，确认保存？`);
         if (!ok) return;
       }
@@ -43,16 +52,16 @@ Component({
         pluginId: "output",
         payload: {
           weightKg: weight,
-          recordedAt: `${this.properties.bizDate} ${this.data.timeStr}:00`,
+          recordedAt: composeBizDateTime(this.properties.bizDate, this.data.timeStr),
           note: this.data.note.trim(),
-        },
-        reset: () => {
-          this.setData({ weightKg: "", note: "", timeStr: formatTime(new Date()) });
         },
       });
     },
     onDelete(e) {
-      this.triggerEvent("delete", { id: e.currentTarget.dataset.id });
+      this.triggerEvent("delete", {
+        pluginId: "output",
+        id: e.currentTarget.dataset.id,
+      });
     },
   },
 });

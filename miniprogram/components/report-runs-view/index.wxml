@@ -1,0 +1,18 @@
+<view class="card">
+  <view class="section-header">
+    <text class="section-title">跨天连续生产批次</text>
+    <text class="muted">自动累计</text>
+  </view>
+  <view wx:if="{{runs.length === 0}}" class="empty-state">暂无生产批次数据</view>
+  <view class="rrv-row" wx:for="{{runs}}" wx:key="runId">
+    <view class="rrv-top">
+      <view class="rrv-left">
+        <text class="rrv-name">{{item.furnaceName}}</text>
+        <text class="rrv-prod">{{item.productCode}}</text>
+        <text class="muted rrv-state">{{item.status === 'active' ? '进行中' : '已结批'}}</text>
+      </view>
+      <text class="rrv-kg num">{{item.totalWeightKg}} kg</text>
+    </view>
+    <text class="rrv-sub">{{item.summaryText}}</text>
+  </view>
+</view>

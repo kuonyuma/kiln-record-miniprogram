@@ -3,8 +3,9 @@
   "enablePullDownRefresh": true,
   "usingComponents": {
     "date-switcher": "../../components/date-switcher/index",
+    "activity-summary-card": "../../components/activity-summary-card/index",
+    "activity-drawer": "../../components/activity-drawer/index",
     "furnace-card": "../../components/furnace-card/index",
-    "event-feed-card": "../../components/event-feed-card/index",
     "switch-modal": "../../components/switch-modal/index"
   }
 }

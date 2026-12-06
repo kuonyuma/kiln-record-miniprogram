@@ -1,6 +1,7 @@
 const dataService = require("../../core/dataService");
+const { navigateToRecord } = require("../../core/navigationIntent");
 const { registry } = require("../../plugins/index");
-const { inferBizDateAndShift } = require("../../utils/date");
+const { inferBizDateAndShift } = require("../../shared/date");
 const { buildDailyActivities } = require("../../utils/activityFeed");
 const ui = require("../../utils/ui");
 
@@ -8,12 +9,15 @@ Page({
   data: {
     bizDate: "",
     modeInfo: { mode: "local", label: "" },
-    plugins: { temp: true, event: true, energy: true },
+    showEnergyKpi: true,
+    quickActions: [],
+    feedAction: null,
+    activityCategories: [],
     runningCount: 0,
     products: [],
     switchVisible: false,
     switchTarget: {},
-    eventDrawerOpen: false,
+    drawerVisible: false,
     pageStyle: "",
     activities: [],
     report: {
@@ -21,7 +25,6 @@ Page({
       grandTotalGasM3: 0,
       shiftSummaries: [],
       furnaceReports: [],
-      events: [],
     },
   },
 
@@ -38,14 +41,13 @@ Page({
   },
 
   async loadData() {
-    const plugins = {
-      temp: registry.isEnabled("temp"),
-      event: registry.isEnabled("event"),
-      energy: registry.isEnabled("energy"),
-    };
+    const enabledPlugins = registry.listEnabled();
     this.setData({
       modeInfo: dataService.getModeInfo(),
-      plugins,
+      showEnergyKpi: registry.isEnabled("energy"),
+      quickActions: registry.listFurnaceQuickActions(),
+      feedAction: registry.getPrimaryFeedAction(),
+      activityCategories: registry.listActivityCategories(),
     });
 
     try {
@@ -54,23 +56,19 @@ Page({
         dataService.getMasterData(),
       ]);
 
-      const furnaceReports = (report.furnaceReports || []).map((fr) => ({
-        ...fr,
-        latestTemp: fr.latestTemp
-          ? { ...fr.latestTemp, measuredAtShort: (fr.latestTemp.measuredAt || "").slice(5, 16) }
-          : null,
-      }));
-      const events = (report.events || []).map((e) => ({
-        ...e,
-        timeShort: (e.eventTime || "").slice(11, 16) || "--:--",
-      }));
-      const activities = buildDailyActivities(report, plugins);
+      const furnaceReports = report.furnaceReports || [];
+      const activities = buildDailyActivities(report, enabledPlugins);
 
       this.setData({
         runningCount: furnaceReports.filter((f) => f.status === "running").length,
         products: master.products || [],
         activities,
-        report: { ...report, furnaceReports, events },
+        report: {
+          grandTotalWeightKg: report.grandTotalWeightKg || 0,
+          grandTotalGasM3: report.grandTotalGasM3 || 0,
+          shiftSummaries: report.shiftSummaries || [],
+          furnaceReports,
+        },
       });
     } catch (err) {
       ui.toast(err.message || "加载数据失败");
@@ -86,36 +84,41 @@ Page({
   },
 
   onQuickRecord(e) {
-    const { furnaceCode, tab } = e.detail;
-    getApp().globalData.pendingRecordIntent = { tab, furnaceCode, bizDate: this.data.bizDate };
-    wx.switchTab({ url: "/pages/record/index" });
+    const { furnaceCode, pluginId } = e.detail;
+    navigateToRecord({ pluginId, furnaceCode, bizDate: this.data.bizDate });
   },
 
-  onQuickEvent() {
-    getApp().globalData.pendingRecordIntent = { tab: "event", bizDate: this.data.bizDate };
-    wx.switchTab({ url: "/pages/record/index" });
+  onQuickFeedAction() {
+    const action = this.data.feedAction;
+    if (!action) return;
+    this.syncOverlayState(this.data.switchVisible, false);
+    navigateToRecord({ pluginId: action.pluginId, bizDate: this.data.bizDate });
   },
 
-  syncPageScrollLock(switchVisible, eventDrawerOpen) {
-    const locked = Boolean(switchVisible || eventDrawerOpen);
+  syncOverlayState(switchVisible, drawerVisible) {
+    const locked = Boolean(switchVisible || drawerVisible);
     this.setData({
       switchVisible,
-      eventDrawerOpen,
+      drawerVisible,
       pageStyle: locked ? "overflow: hidden;" : "",
     });
   },
 
-  onEventDrawerToggle(e) {
-    this.syncPageScrollLock(this.data.switchVisible, Boolean(e.detail.visible));
+  onOpenActivityDrawer() {
+    this.syncOverlayState(this.data.switchVisible, true);
+  },
+
+  onCloseActivityDrawer() {
+    this.syncOverlayState(this.data.switchVisible, false);
   },
 
   onOpenSwitch(e) {
     this.setData({ switchTarget: e.detail.furnace || {} });
-    this.syncPageScrollLock(true, this.data.eventDrawerOpen);
+    this.syncOverlayState(true, this.data.drawerVisible);
   },
 
   onCloseSwitch() {
-    this.syncPageScrollLock(false, this.data.eventDrawerOpen);
+    this.syncOverlayState(false, this.data.drawerVisible);
   },
 
   async onConfirmSwitch(e) {
@@ -132,7 +135,7 @@ Page({
         })
       );
       ui.success(actionType === "stop" ? "已停炉" : "状态已切换");
-      this.syncPageScrollLock(false, this.data.eventDrawerOpen);
+      this.syncOverlayState(false, this.data.drawerVisible);
       this.loadData();
     } catch (err) {
       ui.toast(err.message || "操作失败");

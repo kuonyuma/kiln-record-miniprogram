@@ -1,0 +1,50 @@
+.rrv-row {
+  padding: 18rpx 0;
+  border-bottom: 1rpx solid #f1f5f9;
+}
+
+.rrv-row:last-child {
+  border-bottom: none;
+}
+
+.rrv-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6rpx;
+}
+
+.rrv-left {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.rrv-name {
+  font-weight: 600;
+  color: #111827;
+}
+
+.rrv-prod {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #1e293b;
+  background: #ffffff;
+  border: 1rpx solid #cbd5e1;
+  padding: 2rpx 12rpx;
+  border-radius: 6rpx;
+}
+
+.rrv-state {
+  font-size: 22rpx;
+}
+
+.rrv-kg {
+  font-size: 30rpx;
+  font-weight: 700;
+}
+
+.rrv-sub {
+  font-size: 23rpx;
+  color: #64748b;
+}

@@ -1,0 +1,76 @@
+<view class="ad-layer" wx:if="{{visible}}">
+  <view class="ad-backdrop" bindtap="onClose" catchtouchmove="noop"></view>
+  <view class="ad-drawer">
+    <view class="ad-head" catchtouchmove="noop">
+      <view>
+        <text class="ad-title">今日生产动态</text>
+        <text class="ad-sub">
+          共 {{totalCount}} 条<text wx:if="{{hasActiveFilter}}"> · 已筛选：{{activeFilterText}}（{{filteredItems.length}} 条）</text>
+        </text>
+      </view>
+      <view class="ad-ops">
+        <view
+          class="ad-filter-btn {{hasActiveFilter || filterExpanded ? 'ad-filter-btn--active' : ''}}"
+          bindtap="toggleFilterPanel"
+        >
+          <text>筛选</text>
+          <text class="ad-filter-arrow">{{filterExpanded ? '▴' : '▾'}}</text>
+        </view>
+        <text class="section-action" wx:if="{{showAddAction}}" bindtap="onAdd">{{addActionText}}</text>
+        <view class="ad-close" bindtap="onClose">×</view>
+      </view>
+    </view>
+
+    <view class="ad-filter-panel" wx:if="{{filterExpanded}}" catchtouchmove="noop">
+      <view class="ad-filter-group" wx:if="{{categoryFilters.length > 1}}">
+        <text class="ad-filter-label">按类型</text>
+        <chip-selector
+          items="{{categoryFilters}}"
+          value="{{selectedCategory}}"
+          label-key="label"
+          value-key="value"
+          bind:change="onCategoryChange"
+        />
+      </view>
+
+      <view class="ad-filter-group" wx:if="{{furnaceFilters.length > 1}}">
+        <text class="ad-filter-label">按窑炉</text>
+        <chip-selector
+          items="{{furnaceFilters}}"
+          value="{{selectedFurnace}}"
+          label-key="label"
+          value-key="value"
+          bind:change="onFurnaceChange"
+        />
+      </view>
+
+      <view class="ad-filter-foot">
+        <text class="ad-reset-btn" bindtap="onResetFilters">重置全部</text>
+        <view class="ad-done-btn" bindtap="toggleFilterPanel">完成（{{filteredItems.length}} 条）</view>
+      </view>
+    </view>
+
+    <scroll-view scroll-y enhanced="{{true}}" bounces="{{false}}" class="ad-scroll">
+      <view wx:if="{{filteredItems.length === 0}}" class="ad-empty">
+        <text>{{selectedFurnaceLabel || '当日'}}暂无{{selectedCategoryLabel || '生产'}}动态</text>
+      </view>
+      <view
+        class="ad-item {{item.isHighlighted ? 'ad-item--fresh' : ''}}"
+        wx:for="{{filteredItems}}"
+        wx:key="_id"
+      >
+        <view class="ad-item-top">
+          <view class="ad-item-left">
+            <view class="ad-fresh-dot" wx:if="{{item.isHighlighted}}"></view>
+            <text class="ad-time num">{{item.timeShort}}</text>
+            <text class="ad-furnace">{{item.furnaceName}}</text>
+            <text class="state-badge state-badge--{{item.badgeKey}}">{{item.tagText}}</text>
+            <text class="ad-fresh-pill" wx:if="{{item.isHighlighted}}">刚刚</text>
+          </view>
+          <text class="ad-prod" wx:if="{{item.productCode}}">{{item.productCode}}</text>
+        </view>
+        <text class="ad-item-body">{{item.summary}}</text>
+      </view>
+    </scroll-view>
+  </view>
+</view>

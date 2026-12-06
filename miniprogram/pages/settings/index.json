@@ -1,3 +1,6 @@
 {
-  "navigationBarTitleText": "配置"
+  "navigationBarTitleText": "配置",
+  "usingComponents": {
+    "master-tag-card": "../../components/master-tag-card/index"
+  }
 }

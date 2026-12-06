@@ -1,4 +1,4 @@
-const { shiftDate } = require("../../utils/date");
+const { shiftDate } = require("../../shared/date");
 
 Component({
   options: { styleIsolation: "apply-shared" },

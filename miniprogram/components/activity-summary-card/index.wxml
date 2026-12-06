@@ -1,0 +1,33 @@
+<view class="card asc-card">
+  <view class="section-header">
+    <view class="asc-title-wrap" bindtap="onOpenAll">
+      <text class="section-title">今日动态</text>
+      <text class="asc-count num" wx:if="{{totalCount > 0}}">{{totalCount}}</text>
+    </view>
+    <text class="section-action" wx:if="{{showAddAction}}" bindtap="onAdd">{{addActionText}}</text>
+  </view>
+
+  <view wx:if="{{totalCount === 0}}" class="empty-state" bindtap="onOpenAll">当日暂无生产动态</view>
+
+  <view wx:else bindtap="onOpenAll">
+    <view
+      class="asc-row {{item.isHighlighted ? 'asc-row--fresh' : ''}}"
+      wx:for="{{previewItems}}"
+      wx:key="_id"
+    >
+      <view class="asc-fresh-dot" wx:if="{{item.isHighlighted}}"></view>
+      <text class="asc-time num">{{item.timeShort}}</text>
+      <text class="asc-furnace">{{item.furnaceName}}</text>
+      <text class="state-badge state-badge--{{item.badgeKey}}">{{item.tagText}}</text>
+      <text class="asc-desc">{{item.summary}}</text>
+      <text class="asc-fresh-pill" wx:if="{{item.isHighlighted}}">刚刚</text>
+    </view>
+
+    <view class="asc-footer" wx:if="{{hasMore}}">
+      <text>查看全部 {{totalCount}} 条动态（还有 {{hiddenCount}} 条）›</text>
+    </view>
+    <view class="asc-footer asc-footer--subtle" wx:else>
+      <text>点击查看全部动态 ›</text>
+    </view>
+  </view>
+</view>

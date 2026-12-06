@@ -1,39 +1,37 @@
-const { shiftDate } = require("../../utils/date");
+const { DEFAULT_FURNACES, DEFAULT_PRODUCTS, DEFAULT_STAFF } = require("../../shared/constants");
+const { shiftDate } = require("../../shared/date");
 
 /**
  * 基于《产量统计表11.28》与《5号炉温度巡检表》生成的初始演示数据，
- * 自动挂载在指定生产日，方便打开即体验真实统计与转料闭环。
+ * 基础字典直接引用 shared/constants 单一真相源。
  */
 function createSeedDatabase(bizDate) {
   const dMinus3 = shiftDate(bizDate, -3);
   const dMinus2 = shiftDate(bizDate, -2);
 
-  const furnaces = [
-    { _id: "f_1", code: "F1", name: "1号炉", category: "production", sortOrder: 1, status: "running", currentProduct: "奶黄", currentRunId: "run_f1_nh" },
-    { _id: "f_2", code: "F2", name: "2号炉", category: "production", sortOrder: 2, status: "stopped", currentProduct: "", currentRunId: "" },
-    { _id: "f_3", code: "F3", name: "3号炉", category: "production", sortOrder: 3, status: "running", currentProduct: "H-1002", currentRunId: "run_f3_1002" },
-    { _id: "f_4", code: "F4", name: "4号炉", category: "production", sortOrder: 4, status: "running", currentProduct: "H-310", currentRunId: "run_f4_310" },
-    { _id: "f_5", code: "F5", name: "5号炉", category: "production", sortOrder: 5, status: "stopped", currentProduct: "", currentRunId: "" },
-  ];
+  const runIdByFurnace = {
+    F1: "run_f1_nh",
+    F3: "run_f3_1002",
+    F4: "run_f4_310",
+  };
 
-  const productCodes = [
-    "奶黄", "H-106", "H-1002", "H-2466", "H-301", "H-310",
-    "H-910", "H-N-2", "H-928", "KO-7", "H-302", "H-304",
-    "H-402", "H-608", "H-105", "H-824",
-  ];
+  const furnaces = DEFAULT_FURNACES.map((f, idx) => ({
+    ...f,
+    _id: `f_${idx + 1}`,
+    currentRunId: runIdByFurnace[f.code] || "",
+  }));
 
-  const products = productCodes.map((code, idx) => ({
+  const products = DEFAULT_PRODUCTS.map((code, idx) => ({
     _id: `prod_${idx + 1}`,
     code,
     active: true,
     sortOrder: idx + 1,
   }));
 
-  const staff = [
-    { _id: "staff_1", name: "阳长发", role: "班组长", defaultShift: "day", active: true },
-    { _id: "staff_2", name: "樊朝武", role: "班组长", defaultShift: "mid", active: true },
-    { _id: "staff_3", name: "刘福成", role: "班组长", defaultShift: "night", active: true },
-  ];
+  const staff = DEFAULT_STAFF.map((person, idx) => ({
+    ...person,
+    _id: `staff_${idx + 1}`,
+  }));
 
   const runs = [
     { _id: "run_f1_nh", furnaceCode: "F1", productCode: "奶黄", startDate: dMinus3, startTime: `${dMinus3} 08:00:00`, endDate: "", endTime: "", status: "active", initialWeightKg: 27962 },

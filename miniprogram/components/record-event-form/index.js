@@ -1,10 +1,11 @@
-const { EVENT_TYPES } = require("../../utils/constants");
-const { formatTime } = require("../../utils/date");
+const { EVENT_TYPES } = require("../../shared/constants");
+const { formatTime, composeBizDateTime } = require("../../shared/date");
 
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
     bizDate: { type: String, value: "" },
+    resetToken: { type: Number, value: 0 },
   },
   data: {
     eventTypes: EVENT_TYPES,
@@ -15,6 +16,13 @@ Component({
   lifetimes: {
     attached() {
       this.setData({ timeStr: formatTime(new Date()) });
+    },
+  },
+  observers: {
+    resetToken(token) {
+      if (token > 0) {
+        this.setData({ detail: "", timeStr: formatTime(new Date()) });
+      }
     },
   },
   methods: {
@@ -32,11 +40,8 @@ Component({
         pluginId: "event",
         payload: {
           eventType: this.data.eventType,
-          eventTime: `${this.properties.bizDate} ${this.data.timeStr}:00`,
+          eventTime: composeBizDateTime(this.properties.bizDate, this.data.timeStr),
           detail: this.data.detail.trim(),
-        },
-        reset: () => {
-          this.setData({ detail: "", timeStr: formatTime(new Date()) });
         },
       });
     },

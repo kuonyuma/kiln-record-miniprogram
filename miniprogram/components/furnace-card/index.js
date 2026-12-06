@@ -4,7 +4,7 @@ Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
     furnace: { type: Object, value: {} },
-    showTemp: { type: Boolean, value: true },
+    quickActions: { type: Array, value: [] },
   },
   data: {
     badges: [],
@@ -20,7 +20,7 @@ Component({
     onQuickRecord(e) {
       this.triggerEvent("record", {
         furnaceCode: this.properties.furnace.furnaceCode,
-        tab: e.currentTarget.dataset.tab,
+        pluginId: e.currentTarget.dataset.pluginId,
       });
     },
     onSwitchState() {

@@ -1,11 +1,12 @@
-const { TEMP_STATUS_TAGS, TEMP_WARN_RANGE } = require("../../utils/constants");
-const { formatTime } = require("../../utils/date");
+const { TEMP_STATUS_TAGS, TEMP_WARN_RANGE } = require("../../shared/constants");
+const { formatTime, composeBizDateTime } = require("../../shared/date");
 const ui = require("../../utils/ui");
 
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
     bizDate: { type: String, value: "" },
+    resetToken: { type: Number, value: 0 },
   },
   data: {
     statusTags: TEMP_STATUS_TAGS,
@@ -20,6 +21,21 @@ Component({
   lifetimes: {
     attached() {
       this.setData({ timeStr: formatTime(new Date()) });
+    },
+  },
+  observers: {
+    resetToken(token) {
+      if (token > 0) {
+        this.setData({
+          actualTemp: "",
+          furnaceTemp: "",
+          avgFurnaceTemp: "",
+          extraParam: "",
+          statusTag: "正常",
+          note: "",
+          timeStr: formatTime(new Date()),
+        });
+      }
     },
   },
   methods: {
@@ -61,24 +77,13 @@ Component({
       this.triggerEvent("submit", {
         pluginId: "temp",
         payload: {
-          measuredAt: `${this.properties.bizDate} ${timeStr}:00`,
+          measuredAt: composeBizDateTime(this.properties.bizDate, timeStr),
           actualTemp,
           furnaceTemp,
           avgFurnaceTemp,
           extraParam: extraParam.trim(),
           statusTag,
           note: note.trim(),
-        },
-        reset: () => {
-          this.setData({
-            actualTemp: "",
-            furnaceTemp: "",
-            avgFurnaceTemp: "",
-            extraParam: "",
-            statusTag: "正常",
-            note: "",
-            timeStr: formatTime(new Date()),
-          });
         },
       });
     },

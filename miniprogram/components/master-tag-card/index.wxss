@@ -1,0 +1,38 @@
+.mtc-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+}
+
+.mtc-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 10rpx;
+  padding: 10rpx 18rpx;
+  background: #ffffff;
+  border: 1rpx solid #cbd5e1;
+  border-radius: 10rpx;
+  font-size: 25rpx;
+  color: #1e293b;
+}
+
+.mtc-remove {
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.mtc-add-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.mtc-input {
+  flex: 1;
+}
+
+.mtc-add-btn {
+  height: 84rpx;
+  padding: 0 30rpx;
+}

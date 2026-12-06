@@ -1,4 +1,5 @@
-const { COLLECTIONS, DEFAULT_FURNACES, DEFAULT_PRODUCTS, DEFAULT_STAFF } = require("../lib/constants");
+const { COLLECTIONS, DEFAULT_FURNACES, DEFAULT_PRODUCTS, DEFAULT_STAFF } = require("../shared/constants");
+const { prepareMasterMutation } = require("../shared/domainRules");
 const { db, _, fetchAll, nowLocalStr, todayBizDate } = require("../lib/db");
 
 async function initCollections() {
@@ -68,66 +69,34 @@ async function getMasterData() {
   return { furnaces, products, staff };
 }
 
-async function manageMasterData(payload) {
-  const { entity, op, item, id } = payload;
+async function manageMasterData(payload = {}) {
   const nowStr = nowLocalStr();
+  const colMap = {
+    product: COLLECTIONS.PRODUCTS,
+    staff: COLLECTIONS.STAFF,
+    furnace: COLLECTIONS.FURNACES,
+  };
+  const colName = colMap[payload.entity];
+  if (!colName) throw new Error("不支持的配置操作");
 
-  if (entity === "product") {
-    if (op === "add") {
-      const code = ((item && item.code) || "").trim();
-      if (!code) throw new Error("产品型号不能为空");
-      const existing = await fetchAll(COLLECTIONS.PRODUCTS, { code });
-      if (existing.length > 0) {
-        await db.collection(COLLECTIONS.PRODUCTS).doc(existing[0]._id).update({ data: { active: true } });
-        return { _id: existing[0]._id, code };
-      }
-      const res = await db.collection(COLLECTIONS.PRODUCTS).add({
-        data: { code, active: true, sortOrder: 99, createdAt: nowStr },
-      });
-      return { _id: res._id, code };
-    }
-    if (op === "remove" && id) {
-      await db.collection(COLLECTIONS.PRODUCTS).doc(id).update({ data: { active: false } });
-      return { removed: true };
-    }
+  const context = { nowStr };
+  if (payload.entity === "product" && payload.op === "add") {
+    const allProducts = await fetchAll(COLLECTIONS.PRODUCTS);
+    context.existingProducts = allProducts;
+    context.productCount = allProducts.length;
+  } else if (payload.entity === "furnace" && payload.op === "add") {
+    const allFurnaces = await fetchAll(COLLECTIONS.FURNACES);
+    context.furnaceCount = allFurnaces.length;
   }
 
-  if (entity === "staff") {
-    if (op === "add") {
-      const name = ((item && item.name) || "").trim();
-      if (!name) throw new Error("姓名不能为空");
-      const res = await db.collection(COLLECTIONS.STAFF).add({
-        data: { name, role: (item.role || "班组长").trim(), defaultShift: item.defaultShift || "day", active: true, createdAt: nowStr },
-      });
-      return { _id: res._id, name };
-    }
-    if (op === "remove" && id) {
-      await db.collection(COLLECTIONS.STAFF).doc(id).update({ data: { active: false } });
-      return { removed: true };
-    }
+  const plan = prepareMasterMutation(payload, context);
+  if (plan.kind === "reactivate" || plan.kind === "softRemove") {
+    await db.collection(colName).doc(plan.targetId).update({ data: plan.patch });
+    return plan.result;
   }
 
-  if (entity === "furnace" && op === "add") {
-    const name = ((item && item.name) || "").trim();
-    if (!name) throw new Error("窑炉名称不能为空");
-    const all = await fetchAll(COLLECTIONS.FURNACES);
-    const code = (item.code || `F${all.length + 1}`).trim();
-    const res = await db.collection(COLLECTIONS.FURNACES).add({
-      data: {
-        code,
-        name,
-        category: item.category || "production",
-        sortOrder: all.length + 1,
-        status: "stopped",
-        currentProduct: "",
-        currentRunId: "",
-        updatedAt: nowStr,
-      },
-    });
-    return { _id: res._id, code, name };
-  }
-
-  throw new Error("不支持的配置操作");
+  const res = await db.collection(colName).add({ data: plan.doc });
+  return plan.buildResult(res._id);
 }
 
 module.exports = {

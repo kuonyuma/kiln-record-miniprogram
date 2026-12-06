@@ -1,20 +1,25 @@
-const { COLLECTIONS } = require("../lib/constants");
+const { COLLECTIONS } = require("../shared/constants");
+const { buildDailyReport, generateDailyCsv, generateTempCsv } = require("../shared/reportCalc");
 const { cloud, db, _, fetchAll, todayBizDate } = require("../lib/db");
-const { buildDailyReport, generateDailyCsv, generateTempCsv } = require("../lib/reportCalc");
 
 async function getDailyReport(payload = {}) {
   const bizDate = payload.bizDate || todayBizDate();
 
-  const [furnaces, outputs, temperatures, events, energies, runs] = await Promise.all([
+  const [furnaces, outputs, temperatures, events, energies, candidateRuns] = await Promise.all([
     fetchAll(COLLECTIONS.FURNACES, {}, "sortOrder", "asc"),
     fetchAll(COLLECTIONS.OUTPUTS, { bizDate }, "recordedAt", "asc"),
     fetchAll(COLLECTIONS.TEMPERATURES, { bizDate }, "measuredAt", "desc"),
     fetchAll(COLLECTIONS.EVENTS, { bizDate }, "eventTime", "asc"),
     fetchAll(COLLECTIONS.ENERGIES, { bizDate }),
-    fetchAll(COLLECTIONS.RUNS, {}, "startDate", "desc"),
+    fetchAll(
+      COLLECTIONS.RUNS,
+      _.or([{ status: "active" }, { startDate: _.lte(bizDate) }]),
+      "startDate",
+      "desc"
+    ),
   ]);
 
-  const relevantRuns = runs.filter(
+  const relevantRuns = candidateRuns.filter(
     (r) => r.status === "active" || (r.startDate <= bizDate && (!r.endDate || r.endDate >= bizDate))
   );
   const runIds = relevantRuns.map((r) => r._id).filter(Boolean);
@@ -31,24 +36,26 @@ async function getDailyReport(payload = {}) {
     runOutputs,
   });
 
-  // 补齐每台炉最近一条历史炉温快照
-  const latestMap = {};
-  await Promise.all(
-    furnaces.map(async (f) => {
-      const res = await db
-        .collection(COLLECTIONS.TEMPERATURES)
-        .where({ furnaceCode: f.code })
-        .orderBy("measuredAt", "desc")
-        .limit(1)
-        .get();
-      if (res.data && res.data[0]) latestMap[f.code] = res.data[0];
-    })
-  );
-
-  report.furnaceReports = report.furnaceReports.map((fr) => ({
-    ...fr,
-    latestTemp: fr.latestTemp || latestMap[fr.furnaceCode] || null,
-  }));
+  // 仅对当日无巡检记录的窑炉回填最近一条历史炉温快照，避免无谓的 N+1 查询
+  const missingFurnaces = report.furnaceReports.filter((fr) => !fr.latestTemp);
+  if (missingFurnaces.length > 0) {
+    const latestMap = {};
+    await Promise.all(
+      missingFurnaces.map(async (fr) => {
+        const res = await db
+          .collection(COLLECTIONS.TEMPERATURES)
+          .where({ furnaceCode: fr.furnaceCode })
+          .orderBy("measuredAt", "desc")
+          .limit(1)
+          .get();
+        if (res.data && res.data[0]) latestMap[fr.furnaceCode] = res.data[0];
+      })
+    );
+    report.furnaceReports = report.furnaceReports.map((fr) => ({
+      ...fr,
+      latestTemp: fr.latestTemp || latestMap[fr.furnaceCode] || null,
+    }));
+  }
 
   return report;
 }

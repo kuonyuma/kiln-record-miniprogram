@@ -4,6 +4,9 @@
   "usingComponents": {
     "date-switcher": "../../components/date-switcher/index",
     "seg-tabs": "../../components/seg-tabs/index",
-    "chip-selector": "../../components/chip-selector/index"
+    "report-daily-view": "../../components/report-daily-view/index",
+    "report-runs-view": "../../components/report-runs-view/index",
+    "report-temp-view": "../../components/report-temp-view/index",
+    "report-events-view": "../../components/report-events-view/index"
   }
 }

@@ -1,0 +1,18 @@
+<view class="card">
+  <view class="section-header">
+    <text class="section-title">当日工艺事件</text>
+    <text class="muted">共 {{formattedEvents.length}} 条</text>
+  </view>
+  <view wx:if="{{formattedEvents.length === 0}}" class="empty-state">当日暂无工艺事件</view>
+  <view class="rev-row" wx:for="{{formattedEvents}}" wx:key="_id">
+    <view class="rev-top">
+      <view class="rev-left">
+        <text class="num muted">{{item.timeShort}}</text>
+        <text class="rev-name">{{item.furnaceName}}</text>
+        <text class="rev-type">{{item.eventType}}</text>
+      </view>
+      <text class="rev-del" data-id="{{item._id}}" bindtap="onDelete">删</text>
+    </view>
+    <text class="rev-desc">{{item.detail || item.productCode || '-'}}</text>
+  </view>
+</view>

@@ -1,5 +1,4 @@
 <view class="page-container">
-  <!-- 插件化模块开关 -->
   <view class="card">
     <view class="section-header">
       <text class="section-title">功能插件管理</text>
@@ -23,7 +22,6 @@
     </view>
   </view>
 
-  <!-- 微信云开发接入 -->
   <view class="card">
     <view class="section-header">
       <text class="section-title">存储驱动与云开发</text>
@@ -42,54 +40,44 @@
     </view>
   </view>
 
-  <!-- 窑炉 / 产线 -->
-  <view class="card">
-    <view class="section-header">
-      <text class="section-title">窑炉 / 产线</text>
-      <text class="muted">{{furnaces.length}} 台</text>
-    </view>
-    <view class="tag-list">
-      <view class="mini-tag" wx:for="{{furnaces}}" wx:key="code">{{item.name}}</view>
-    </view>
-    <view class="add-row">
-      <input class="form-input flex-1" placeholder="新增窑炉，如 6号炉" value="{{newFurnaceName}}" data-field="newFurnaceName" bindinput="onInput" />
-      <button class="btn btn-sm btn-primary add-btn" bindtap="onAddFurnace">添加</button>
-    </view>
-  </view>
+  <master-tag-card
+    entity="furnace"
+    title="窑炉 / 产线"
+    subtitle="{{furnaces.length}} 台"
+    items="{{furnaces}}"
+    label-key="name"
+    removable="{{false}}"
+    placeholder="新增窑炉，如 6号炉"
+    empty-tip="请输入窑炉名称"
+    reset-token="{{resetTokens.furnace}}"
+    bind:add="onAddMasterItem"
+  />
 
-  <!-- 产品型号 -->
-  <view class="card">
-    <view class="section-header">
-      <text class="section-title">产品型号字典</text>
-      <text class="muted">点 × 隐藏</text>
-    </view>
-    <view class="tag-list">
-      <view class="mini-tag" wx:for="{{products}}" wx:key="_id">
-        <text>{{item.code}}</text>
-        <text class="mini-x" data-id="{{item._id}}" data-label="{{item.code}}" data-entity="product" bindtap="onRemoveItem">×</text>
-      </view>
-    </view>
-    <view class="add-row">
-      <input class="form-input flex-1" placeholder="新增产品型号，如 H-999" value="{{newProductCode}}" data-field="newProductCode" bindinput="onInput" />
-      <button class="btn btn-sm btn-primary add-btn" bindtap="onAddProduct">添加</button>
-    </view>
-  </view>
+  <master-tag-card
+    entity="product"
+    title="产品型号字典"
+    subtitle="点 × 隐藏"
+    items="{{products}}"
+    label-key="code"
+    removable="{{true}}"
+    placeholder="新增产品型号，如 H-999"
+    empty-tip="请输入产品型号"
+    reset-token="{{resetTokens.product}}"
+    bind:add="onAddMasterItem"
+    bind:remove="onRemoveMasterItem"
+  />
 
-  <!-- 班组长名单 -->
-  <view class="card">
-    <view class="section-header">
-      <text class="section-title">班组长名单</text>
-      <text class="muted">点 × 移除</text>
-    </view>
-    <view class="tag-list">
-      <view class="mini-tag" wx:for="{{staff}}" wx:key="_id">
-        <text>{{item.name}}</text>
-        <text class="mini-x" data-id="{{item._id}}" data-label="{{item.name}}" data-entity="staff" bindtap="onRemoveItem">×</text>
-      </view>
-    </view>
-    <view class="add-row">
-      <input class="form-input flex-1" placeholder="新增班组长姓名" value="{{newStaffName}}" data-field="newStaffName" bindinput="onInput" />
-      <button class="btn btn-sm btn-primary add-btn" bindtap="onAddStaff">添加</button>
-    </view>
-  </view>
+  <master-tag-card
+    entity="staff"
+    title="班组长名单"
+    subtitle="点 × 移除"
+    items="{{staff}}"
+    label-key="name"
+    removable="{{true}}"
+    placeholder="新增班组长姓名"
+    empty-tip="请输入班组长姓名"
+    reset-token="{{resetTokens.staff}}"
+    bind:add="onAddMasterItem"
+    bind:remove="onRemoveMasterItem"
+  />
 </view>

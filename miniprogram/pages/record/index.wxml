@@ -1,8 +1,6 @@
 <view class="page-container">
-  <!-- 由插件注册中心动态生成可用录入 Tab -->
   <seg-tabs tabs="{{pluginTabs}}" active-id="{{activePluginId}}" bind:change="onPluginTabChange" />
 
-  <!-- 公共基础上下文：根据当前插件元数据按需显隐 -->
   <view class="card">
     <view class="form-row">
       <view class="form-col">
@@ -34,7 +32,6 @@
     </view>
   </view>
 
-  <!-- 产线与产品选择（当前插件需要窑炉时展示） -->
   <view class="card" wx:if="{{activePlugin.needsFurnace}}">
     <view class="form-item">
       <text class="form-label">窑炉 / 产线</text>
@@ -70,29 +67,32 @@
     </view>
   </view>
 
-  <!-- 插件表单挂载区 -->
   <record-output-form
     wx:if="{{activePluginId === 'output'}}"
     biz-date="{{bizDate}}"
     furnace-name="{{selectedFurnaceName}}"
     recent-list="{{recentOutputs}}"
     recent-sum="{{recentOutputSum}}"
+    reset-token="{{formResetToken}}"
     bind:submit="onPluginSubmit"
-    bind:delete="onDeleteOutput"
+    bind:delete="onDeleteRecord"
   />
   <record-temp-form
     wx:if="{{activePluginId === 'temp'}}"
     biz-date="{{bizDate}}"
+    reset-token="{{formResetToken}}"
     bind:submit="onPluginSubmit"
   />
   <record-event-form
     wx:if="{{activePluginId === 'event'}}"
     biz-date="{{bizDate}}"
+    reset-token="{{formResetToken}}"
     bind:submit="onPluginSubmit"
   />
   <record-energy-form
     wx:if="{{activePluginId === 'energy'}}"
     initial-gas="{{currentShiftGas}}"
+    reset-token="{{formResetToken}}"
     bind:submit="onPluginSubmit"
   />
 </view>

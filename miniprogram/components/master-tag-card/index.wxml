@@ -1,0 +1,29 @@
+<view class="card">
+  <view class="section-header">
+    <text class="section-title">{{title}}</text>
+    <text class="muted">{{subtitle}}</text>
+  </view>
+
+  <view class="mtc-list" wx:if="{{normalizedItems.length > 0}}">
+    <view class="mtc-tag" wx:for="{{normalizedItems}}" wx:key="id">
+      <text>{{item.label}}</text>
+      <text
+        wx:if="{{removable}}"
+        class="mtc-remove"
+        data-id="{{item.id}}"
+        data-label="{{item.label}}"
+        bindtap="onRemove"
+      >×</text>
+    </view>
+  </view>
+
+  <view class="mtc-add-row">
+    <input
+      class="form-input mtc-input"
+      placeholder="{{placeholder}}"
+      value="{{inputValue}}"
+      bindinput="onInput"
+    />
+    <button class="btn btn-sm btn-primary mtc-add-btn" bindtap="onAdd">添加</button>
+  </view>
+</view>

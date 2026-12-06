@@ -1,0 +1,53 @@
+<view class="card">
+  <view class="section-header">
+    <text class="section-title">炉温巡检台账</text>
+    <text class="section-action" bindtap="onExport">导出 CSV</text>
+  </view>
+
+  <view class="rtv-filter">
+    <chip-selector
+      items="{{furnaceFilters}}"
+      value="{{selectedFurnace}}"
+      label-key="label"
+      value-key="value"
+      scrollable="{{true}}"
+      bind:change="onFilterChange"
+    />
+  </view>
+
+  <view wx:if="{{filteredTemps.length === 0}}" class="empty-state">当日暂无炉温巡检记录</view>
+  <view class="rtv-row" wx:for="{{filteredTemps}}" wx:key="_id">
+    <view class="rtv-top">
+      <view class="rtv-left">
+        <text class="rtv-name">{{item.furnaceName}}</text>
+        <text
+          wx:if="{{item.statusBadge}}"
+          class="state-badge state-badge--{{item.statusBadge.styleKey}}"
+        >{{item.statusBadge.text}}</text>
+        <text class="rtv-prod" wx:if="{{item.productCode}}">{{item.productCode}}</text>
+      </view>
+      <view class="rtv-right">
+        <text class="muted num">{{item.timeShort}}</text>
+        <text class="rtv-del" data-id="{{item._id}}" bindtap="onDelete">删</text>
+      </view>
+    </view>
+    <view class="rtv-grid">
+      <view class="rtv-cell">
+        <text class="muted rtv-k">实际温度</text>
+        <text class="rtv-v num">{{item.actualTemp !== null ? item.actualTemp + '℃' : '-'}}</text>
+      </view>
+      <view class="rtv-cell">
+        <text class="muted rtv-k">炉温</text>
+        <text class="rtv-v num">{{item.furnaceTemp !== null ? item.furnaceTemp + '℃' : '-'}}</text>
+      </view>
+      <view class="rtv-cell">
+        <text class="muted rtv-k">平均炉温</text>
+        <text class="rtv-v num">{{item.avgFurnaceTemp !== null ? item.avgFurnaceTemp + '℃' : '-'}}</text>
+      </view>
+    </view>
+    <view class="rtv-note muted" wx:if="{{item.extraParam || item.note}}">
+      <text wx:if="{{item.extraParam}}">参数 {{item.extraParam}}　</text>
+      <text wx:if="{{item.note}}">{{item.note}}</text>
+    </view>
+  </view>
+</view>

@@ -1,4 +1,5 @@
 const dataService = require("../core/dataService");
+const { COLLECTIONS } = require("../shared/constants");
 
 /**
  * 插件 4：班次燃气模块（可自由启停）
@@ -11,10 +12,21 @@ module.exports = {
   order: 4,
   required: false,
   defaultEnabled: true,
+  collection: COLLECTIONS.ENERGIES,
+
   needsFurnace: false,
   needsProduct: false,
+  productRequired: false,
   needsShift: true,
   needsLeader: true,
   reportTabs: [],
+
+  extractRecordHints(report = {}, { shift } = {}) {
+    const shiftSummary = (report.shiftSummaries || []).find((s) => s.code === shift);
+    return {
+      currentShiftGas: shiftSummary && shiftSummary.gasM3 > 0 ? String(shiftSummary.gasM3) : "",
+    };
+  },
+
   submit: (payload) => dataService.saveEnergyRecord(payload),
 };

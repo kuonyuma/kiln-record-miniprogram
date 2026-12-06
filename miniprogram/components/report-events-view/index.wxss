@@ -1,0 +1,48 @@
+.rev-row {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f1f5f9;
+}
+
+.rev-row:last-child {
+  border-bottom: none;
+}
+
+.rev-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6rpx;
+}
+
+.rev-left {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  font-size: 24rpx;
+}
+
+.rev-name {
+  font-weight: 600;
+  color: #111827;
+}
+
+.rev-type {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #1e293b;
+  background: #ffffff;
+  border: 1rpx solid #cbd5e1;
+  padding: 2rpx 12rpx;
+  border-radius: 6rpx;
+}
+
+.rev-del {
+  color: #dc2626;
+  padding: 2rpx 8rpx;
+  font-size: 23rpx;
+}
+
+.rev-desc {
+  font-size: 25rpx;
+  color: #475569;
+}
