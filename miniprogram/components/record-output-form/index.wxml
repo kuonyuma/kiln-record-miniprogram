@@ -13,9 +13,9 @@
   <view class="form-row">
     <view class="form-col">
       <text class="form-label">称重时间</text>
-      <picker mode="time" value="{{timeStr}}" bindchange="onTimeChange">
+      <picker mode="time" value="{{timeStr || defaultTime}}" bindchange="onTimeChange">
         <view class="picker-box">
-          <text class="num">{{timeStr}}</text>
+          <text class="num">{{timeStr || defaultTime}}</text>
           <text class="muted">▾</text>
         </view>
       </picker>
@@ -31,7 +31,7 @@
     </view>
   </view>
 
-  <button class="btn btn-primary rof-submit" bindtap="onSubmit">保存并继续录下一笔</button>
+  <button class="btn btn-primary rof-submit" disabled="{{disabled}}" bindtap="onSubmit">保存并继续录下一笔</button>
 
   <view class="rof-recent" wx:if="{{recentList.length > 0}}">
     <view class="rof-recent-head">
@@ -41,7 +41,7 @@
     <view class="rof-tags">
       <view class="rof-tag" wx:for="{{recentList}}" wx:key="_id">
         <text class="num">{{item.shiftShort}} · {{item.productCode}} · {{item.weightKg}}</text>
-        <text class="rof-del" data-id="{{item._id}}" bindtap="onDelete">×</text>
+        <text class="rof-del" wx:if="{{item.canDelete && !disabled}}" data-id="{{item._id}}" bindtap="onDelete">×</text>
       </view>
     </view>
   </view>

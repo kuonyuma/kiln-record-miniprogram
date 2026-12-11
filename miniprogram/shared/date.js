@@ -20,10 +20,19 @@ function formatDateTime(dateObj) {
 }
 
 function shiftDate(dateStr, offsetDays) {
-  const parts = String(dateStr || "").split("-").map(Number);
-  const d = new Date(parts[0], parts[1] - 1, parts[2]);
-  d.setDate(d.getDate() + offsetDays);
-  return formatDate(d);
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
+}
+
+function isBizDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const ms = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
+}
+
+function isTime(value) {
+  return typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value);
 }
 
 /**
@@ -49,10 +58,20 @@ function inferBizDateAndShift(now = new Date()) {
  * 拼接生产日与 HH:mm 时间字符串为标准 YYYY-MM-DD HH:mm:ss
  */
 function composeBizDateTime(bizDate, timeStr, fallbackNow = new Date()) {
-  const datePart = bizDate || inferBizDateAndShift(fallbackNow).bizDate;
-  const rawTime = (timeStr || "").trim() || formatTime(fallbackNow);
+  const productionDate = bizDate || todayEast8BizDate(fallbackNow.getTime());
+  const rawTime = (timeStr || "").trim() || nowEast8Str(fallbackNow.getTime()).slice(11, 16);
+  const datePart = rawTime < "08:00" ? shiftDate(productionDate, 1) : productionDate;
   const timePart = rawTime.length === 5 ? `${rawTime}:00` : rawTime;
   return `${datePart} ${timePart}`;
+}
+
+// 旧客户端曾把夜班时间拼到生产日当天。读取时统一转换，原始记录可保留。
+function normalizeBizDateTime(bizDate, value) {
+  if (!isBizDate(bizDate) || typeof value !== "string" || value.slice(0, 10) !== bizDate) {
+    return value;
+  }
+  const time = value.slice(11);
+  return isTime(time) ? composeBizDateTime(bizDate, time) : value;
 }
 
 function daysBetweenInclusive(startDateStr, endDateStr) {
@@ -99,8 +118,11 @@ module.exports = {
   formatTime,
   formatDateTime,
   shiftDate,
+  isBizDate,
+  isTime,
   inferBizDateAndShift,
   composeBizDateTime,
+  normalizeBizDateTime,
   daysBetweenInclusive,
   nowEast8Str,
   inferEast8BizDateAndShift,

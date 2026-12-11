@@ -1,28 +1,120 @@
 // AUTO-SYNCED SHARED MODULE — 请仅修改仓库根目录 shared/domainRules.js，并运行 pwsh ./scripts/sync-shared.ps1
 
-const { DELETABLE_COLLECTIONS } = require("./constants");
+const { DELETABLE_COLLECTIONS, SHIFTS } = require("./constants");
+const { composeBizDateTime, isBizDate, isTime, normalizeBizDateTime } = require("./date");
 const { roundNumber } = require("./reportCalc");
+const { energyRevision } = require("./recordData");
+
+class BusinessError extends Error {
+  constructor(message, code = "INVALID_INPUT") {
+    super(message);
+    this.code = code;
+  }
+}
+
+function readText(value, fallback = "") {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value !== "string") throw new BusinessError("请输入有效的文本");
+  return value.trim();
+}
+
+function readBizDate(value, fallback) {
+  const date = value === undefined || value === "" ? fallback : value;
+  if (!isBizDate(date)) throw new BusinessError("请选择有效的生产日期");
+  return date;
+}
+
+function readShift(value, fallback) {
+  const shift = value === undefined || value === "" ? fallback || "day" : value;
+  if (!SHIFTS.some((item) => item.code === shift)) throw new BusinessError("请选择有效的班次");
+  return shift;
+}
+
+function verifyClockShift(payload, bizDate, ctx) {
+  if (payload.expectedClockShift !== undefined &&
+      (bizDate !== ctx.bizDate || payload.expectedClockShift !== ctx.shift)) {
+    throw new BusinessError("生产班次已变化，请刷新后核对日期和时间", "STALE_SHIFT");
+  }
+}
+
+function recordTime(bizDate, payload, field, ctx) {
+  verifyClockShift(payload, bizDate, ctx);
+  if (bizDate > ctx.bizDate) throw new BusinessError("生产日期不能晚于今天");
+  let time = ctx.nowStr;
+  if (payload.timeStr) {
+    if (!isTime(payload.timeStr)) throw new BusinessError("请选择有效的发生时间");
+    time = composeBizDateTime(bizDate, payload.timeStr);
+  } else if (payload[field]) {
+    const value = payload[field];
+    if (typeof value !== "string" || value[10] !== " " || !isTime(value.slice(11))) {
+      throw new BusinessError("请选择有效的发生时间");
+    }
+    time = composeBizDateTime(bizDate, value.slice(11));
+    if (normalizeBizDateTime(bizDate, value) !== time && `${value}:00` !== time) {
+      throw new BusinessError("发生时间不属于该生产日");
+    }
+  } else if (bizDate !== ctx.bizDate) {
+    time = composeBizDateTime(bizDate, ctx.nowStr.slice(11));
+  }
+  if (time > ctx.nowStr) throw new BusinessError("发生时间不能晚于当前时间");
+  return time;
+}
+
+function isBackfill(furnace, bizDate, time, ctx) {
+  const stateTime = furnace.stateChangedAt || furnace.updatedAt || "";
+  return bizDate < ctx.bizDate || time < stateTime;
+}
+
+function verifyFurnaceRevision(furnace, expected) {
+  if (expected !== undefined && expected !== (furnace.stateVersion || 0)) {
+    throw new BusinessError("窑炉状态已变化，请刷新后确认", "STALE_FURNACE");
+  }
+}
+
+function verifyEnergyRevision(record, expected) {
+  if (expected !== undefined && expected !== energyRevision(record)) {
+    throw new BusinessError("本班燃气已被更新，请核对最新值", "STALE_ENERGY");
+  }
+}
 
 function parseOptionalNumber(val, digits = 1) {
-  if (val === "" || val === null || val === undefined) return null;
+  const num = parseNumber(val);
+  return num === null ? null : roundNumber(num, digits);
+}
+
+function parseNumber(val) {
+  if (typeof val !== "number" && (typeof val !== "string" || !val.trim())) return null;
   const num = Number(val);
-  return Number.isFinite(num) ? roundNumber(num, digits) : null;
+  return Number.isFinite(num) ? num : null;
 }
 
 /**
  * 构建窑炉状态切换（开炉 / 转料 / 停炉）的统一执行计划
  */
 function buildSwitchPlan(furnace, payload = {}, ctx = {}) {
-  if (!payload.furnaceCode) throw new Error("缺少窑炉编号");
-  if (!furnace) throw new Error("未找到对应窑炉");
+  if (!payload.furnaceCode) throw new BusinessError("缺少窑炉编号");
+  if (!furnace) throw new BusinessError("未找到对应窑炉");
+  if (!["start", "switch", "stop"].includes(payload.actionType)) {
+    throw new BusinessError("无效的窑炉状态操作");
+  }
 
-  const bizDate = payload.bizDate || ctx.bizDate;
-  const shift = payload.shift || ctx.shift || "day";
-  const eventTime = payload.eventTime || ctx.nowStr;
+  const bizDate = readBizDate(payload.bizDate, ctx.bizDate);
+  if (bizDate !== ctx.bizDate) throw new BusinessError("请切换到当前生产日后调整炉况");
+  verifyFurnaceRevision(furnace, payload.expectedStateVersion);
+  const shift = readShift(payload.shift, ctx.shift);
+  const eventTime = recordTime(bizDate, payload, "eventTime", ctx);
+  if (isBackfill(furnace, bizDate, eventTime, ctx)) {
+    throw new BusinessError("发生时间早于当前炉况，请刷新后确认", "STALE_FURNACE");
+  }
   const nowStr = ctx.nowStr || eventTime;
   const nowMs = ctx.nowMs || Date.now();
   const operatorOpenId = ctx.operatorOpenId || "";
   const oldProduct = furnace.currentProduct || "";
+  const statePatch = {
+    updatedAt: nowStr,
+    stateChangedAt: eventTime,
+    stateVersion: (furnace.stateVersion || 0) + 1,
+  };
 
   const finishRunPatch = furnace.currentRunId
     ? {
@@ -40,7 +132,7 @@ function buildSwitchPlan(furnace, payload = {}, ctx = {}) {
         status: "stopped",
         currentProduct: "",
         currentRunId: "",
-        updatedAt: eventTime,
+        ...statePatch,
       }),
       buildEventDoc: () => ({
         bizDate,
@@ -51,7 +143,7 @@ function buildSwitchPlan(furnace, payload = {}, ctx = {}) {
         productCode: oldProduct,
         eventType: "停炉",
         eventTime,
-        detail: (payload.detail || "").trim() || (oldProduct ? `结束 ${oldProduct} 生产并停炉` : "停炉"),
+        detail: readText(payload.detail) || (oldProduct ? `结束 ${oldProduct} 生产并停炉` : "停炉"),
         operatorOpenId,
         createdAt: nowStr,
         createdAtMs: nowMs,
@@ -60,8 +152,8 @@ function buildSwitchPlan(furnace, payload = {}, ctx = {}) {
     };
   }
 
-  const targetProduct = (payload.newProduct || "").trim();
-  if (!targetProduct) throw new Error("请填写或选择新产品型号");
+  const targetProduct = readText(payload.newProduct);
+  if (!targetProduct) throw new BusinessError("请填写或选择新产品型号");
 
   const isSwitch = payload.actionType === "switch" || Boolean(oldProduct && oldProduct !== targetProduct);
   const newRunDoc = {
@@ -84,7 +176,7 @@ function buildSwitchPlan(furnace, payload = {}, ctx = {}) {
       status: "running",
       currentProduct: targetProduct,
       currentRunId: runId,
-      updatedAt: eventTime,
+      ...statePatch,
     }),
     buildEventDoc: (runId) => ({
       bizDate,
@@ -96,7 +188,7 @@ function buildSwitchPlan(furnace, payload = {}, ctx = {}) {
       eventType: isSwitch ? "转料" : "开炉",
       eventTime,
       detail:
-        (payload.detail || "").trim() ||
+        readText(payload.detail) ||
         (isSwitch ? `${oldProduct || "空炉"} -> ${targetProduct}` : `开产 ${targetProduct}`),
       operatorOpenId,
       createdAt: nowStr,
@@ -110,23 +202,25 @@ function buildSwitchPlan(furnace, payload = {}, ctx = {}) {
  * 校验并构建产量称重记录（含自动开炉/转料判定）
  */
 function prepareOutputCreation(furnace, payload = {}, ctx = {}) {
-  const weightKg = roundNumber(payload.weightKg);
+  const weightKg = roundNumber(parseNumber(payload.weightKg));
   if (!payload.furnaceCode || weightKg <= 0) {
-    throw new Error("请选择窑炉并填写大于 0 的重量(kg)");
+    throw new BusinessError("请选择窑炉并填写大于 0 的重量(kg)");
   }
-  if (!furnace) throw new Error("未找到对应窑炉");
+  if (!furnace) throw new BusinessError("未找到对应窑炉");
 
-  const productCode = (payload.productCode || furnace.currentProduct || "").trim();
-  if (!productCode) throw new Error("请先指定产品型号");
-
-  const bizDate = payload.bizDate || ctx.bizDate;
-  const shift = payload.shift || ctx.shift || "day";
-  const recordedAt = payload.recordedAt || ctx.nowStr;
-  const initialRunId = payload.runId || furnace.currentRunId || "";
-  const needsAutoSwitch =
-    !initialRunId || furnace.currentProduct !== productCode || furnace.status !== "running";
+  const bizDate = readBizDate(payload.bizDate, ctx.bizDate);
+  const shift = readShift(payload.shift, ctx.shift);
+  const recordedAt = recordTime(bizDate, payload, "recordedAt", ctx);
+  const backfill = isBackfill(furnace, bizDate, recordedAt, ctx);
+  const productCode = readText(payload.productCode) || (backfill ? "" : furnace.currentProduct);
+  if (!productCode) throw new BusinessError("请先指定产品型号");
+  const initialRunId = backfill ? "" : furnace.currentRunId || "";
+  const needsAutoSwitch = !backfill &&
+    (!initialRunId || furnace.currentProduct !== productCode || furnace.status !== "running");
+  if (needsAutoSwitch) verifyFurnaceRevision(furnace, payload.expectedStateVersion);
 
   return {
+    backfill, bizDate, productCode, recordedAt,
     initialRunId,
     needsAutoSwitch,
     autoSwitchPayload: needsAutoSwitch
@@ -143,13 +237,13 @@ function prepareOutputCreation(furnace, payload = {}, ctx = {}) {
     buildDoc: (runId) => ({
       bizDate,
       shift,
-      leaderName: (payload.leaderName || "").trim(),
+      leaderName: readText(payload.leaderName),
       furnaceCode: furnace.code,
       furnaceName: furnace.name,
       runId,
       productCode,
       weightKg,
-      note: (payload.note || "").trim(),
+      note: readText(payload.note),
       recordedAt,
       operatorOpenId: ctx.operatorOpenId || "",
       createdAt: ctx.nowStr || recordedAt,
@@ -162,30 +256,32 @@ function prepareOutputCreation(furnace, payload = {}, ctx = {}) {
  * 校验并构建炉温巡检记录
  */
 function prepareTempCreation(furnace, payload = {}, ctx = {}) {
-  if (!payload.furnaceCode) throw new Error("请选择窑炉");
+  if (!furnace) throw new BusinessError("请选择有效的窑炉");
 
   const actualTemp = parseOptionalNumber(payload.actualTemp, 1);
   const furnaceTemp = parseOptionalNumber(payload.furnaceTemp, 1);
   const avgFurnaceTemp = parseOptionalNumber(payload.avgFurnaceTemp, 1);
 
   if (actualTemp === null && furnaceTemp === null && avgFurnaceTemp === null) {
-    throw new Error("请至少填写一项温度数值");
+    throw new BusinessError("请至少填写一项温度数值");
   }
 
-  const measuredAt = payload.measuredAt || ctx.nowStr;
+  const bizDate = readBizDate(payload.bizDate, ctx.bizDate);
+  const measuredAt = recordTime(bizDate, payload, "measuredAt", ctx);
+  const backfill = isBackfill(furnace, bizDate, measuredAt, ctx);
   return {
-    bizDate: payload.bizDate || ctx.bizDate,
+    bizDate,
     furnaceCode: payload.furnaceCode,
-    furnaceName: (furnace && furnace.name) || payload.furnaceName || payload.furnaceCode,
-    runId: payload.runId || (furnace && furnace.currentRunId) || "",
-    productCode: (payload.productCode || (furnace && furnace.currentProduct) || "").trim(),
+    furnaceName: furnace.name,
+    runId: backfill ? "" : furnace.currentRunId || "",
+    productCode: readText(payload.productCode) || (backfill ? "" : furnace.currentProduct || ""),
     measuredAt,
     actualTemp,
     furnaceTemp,
     avgFurnaceTemp,
     extraParam: (payload.extraParam ?? "").toString().trim(),
-    statusTag: (payload.statusTag || "正常").trim(),
-    note: (payload.note || "").trim(),
+    statusTag: readText(payload.statusTag, "正常"),
+    note: readText(payload.note),
     operatorOpenId: ctx.operatorOpenId || "",
     createdAt: ctx.nowStr || measuredAt,
     createdAtMs: ctx.nowMs || Date.now(),
@@ -196,22 +292,24 @@ function prepareTempCreation(furnace, payload = {}, ctx = {}) {
  * 校验并构建工艺事件记录
  */
 function prepareEventCreation(furnace, payload = {}, ctx = {}) {
-  const eventType = (payload.eventType || "").trim();
-  if (!payload.furnaceCode || !eventType) {
-    throw new Error("请选择窑炉和事件类型");
+  const eventType = readText(payload.eventType);
+  if (!furnace || !eventType) {
+    throw new BusinessError("请选择窑炉和事件类型");
   }
 
-  const eventTime = payload.eventTime || ctx.nowStr;
+  const bizDate = readBizDate(payload.bizDate, ctx.bizDate);
+  const eventTime = recordTime(bizDate, payload, "eventTime", ctx);
+  const backfill = isBackfill(furnace, bizDate, eventTime, ctx);
   return {
-    bizDate: payload.bizDate || ctx.bizDate,
-    shift: payload.shift || ctx.shift || "day",
+    bizDate,
+    shift: readShift(payload.shift, ctx.shift),
     furnaceCode: payload.furnaceCode,
-    furnaceName: (furnace && furnace.name) || payload.furnaceCode,
-    runId: payload.runId || (furnace && furnace.currentRunId) || "",
-    productCode: (payload.productCode || (furnace && furnace.currentProduct) || "").trim(),
+    furnaceName: furnace.name,
+    runId: backfill ? "" : furnace.currentRunId || "",
+    productCode: readText(payload.productCode) || (backfill ? "" : furnace.currentProduct || ""),
     eventType,
     eventTime,
-    detail: (payload.detail || "").trim(),
+    detail: readText(payload.detail),
     operatorOpenId: ctx.operatorOpenId || "",
     createdAt: ctx.nowStr || eventTime,
     createdAtMs: ctx.nowMs || Date.now(),
@@ -222,10 +320,13 @@ function prepareEventCreation(furnace, payload = {}, ctx = {}) {
  * 校验并构建班次燃气消耗记录
  */
 function prepareEnergyUpsert(payload = {}, ctx = {}) {
-  const bizDate = payload.bizDate || ctx.bizDate;
-  const shift = payload.shift || ctx.shift || "day";
-  const gasM3 = roundNumber(payload.gasM3);
-  if (gasM3 < 0) throw new Error("天然气消耗不能为负数");
+  const bizDate = readBizDate(payload.bizDate, ctx.bizDate);
+  verifyClockShift(payload, bizDate, ctx);
+  if (bizDate > ctx.bizDate) throw new BusinessError("生产日期不能晚于今天");
+  const shift = readShift(payload.shift, ctx.shift);
+  const gas = parseNumber(payload.gasM3);
+  if (gas === null || gas < 0) throw new BusinessError("请填写有效的非负天然气消耗量");
+  const gasM3 = roundNumber(gas);
 
   return {
     bizDate,
@@ -233,13 +334,14 @@ function prepareEnergyUpsert(payload = {}, ctx = {}) {
     data: {
       bizDate,
       shift,
-      leaderName: (payload.leaderName || "").trim(),
+      leaderName: readText(payload.leaderName),
       gasM3,
       meterStart: parseOptionalNumber(payload.meterStart, 2),
       meterEnd: parseOptionalNumber(payload.meterEnd, 2),
-      note: (payload.note || "").trim(),
+      note: readText(payload.note),
       operatorOpenId: ctx.operatorOpenId || "",
       updatedAt: ctx.nowStr || "",
+      updatedAtMs: ctx.nowMs,
     },
   };
 }
@@ -248,8 +350,8 @@ function prepareEnergyUpsert(payload = {}, ctx = {}) {
  * 校验允许删除的目标集合与主键
  */
 function validateDeleteTarget(collection, id) {
-  if (!DELETABLE_COLLECTIONS.includes(collection) || !id) {
-    throw new Error("无效的删除目标");
+  if (!DELETABLE_COLLECTIONS.includes(collection) || typeof id !== "string" || !id) {
+    throw new BusinessError("无效的删除目标");
   }
 }
 
@@ -257,13 +359,15 @@ function validateDeleteTarget(collection, id) {
  * 统一校验并生成基础配置（窑炉 / 产品 / 班组长）变更指令（删除均统一为软删除 active: false）
  */
 function prepareMasterMutation(payload = {}, context = {}) {
-  const { entity, op, item = {}, id } = payload;
+  const { entity, op, id } = payload;
+  const item = payload.item || {};
+  if (typeof item !== "object" || Array.isArray(item)) throw new BusinessError("无效的配置内容");
   const nowStr = context.nowStr || "";
 
   if (entity === "product") {
     if (op === "add") {
-      const code = (item.code || "").trim();
-      if (!code) throw new Error("产品型号不能为空");
+      const code = readText(item.code);
+      if (!code) throw new BusinessError("产品型号不能为空");
       const existing = (context.existingProducts || []).find((p) => p.code === code);
       if (existing) {
         return {
@@ -273,14 +377,14 @@ function prepareMasterMutation(payload = {}, context = {}) {
           result: { _id: existing._id, code },
         };
       }
-      const nextOrder = (context.productCount || 0) + 1;
+      const nextOrder = Math.max(0, ...(context.existingProducts || []).map((p) => p.sortOrder || 0)) + 1;
       return {
         kind: "insert",
         doc: { code, active: true, sortOrder: nextOrder, createdAt: nowStr },
         buildResult: (_id) => ({ _id, code }),
       };
     }
-    if (op === "remove" && id) {
+    if (op === "remove" && typeof id === "string" && id) {
       return {
         kind: "softRemove",
         targetId: id,
@@ -292,21 +396,30 @@ function prepareMasterMutation(payload = {}, context = {}) {
 
   if (entity === "staff") {
     if (op === "add") {
-      const name = (item.name || "").trim();
-      if (!name) throw new Error("姓名不能为空");
+      const name = readText(item.name);
+      if (!name) throw new BusinessError("姓名不能为空");
+      const existing = (context.existingStaff || []).find((person) => person.name === name);
+      if (existing) {
+        return {
+          kind: "reactivate",
+          targetId: existing._id,
+          patch: { active: true },
+          result: { _id: existing._id, name },
+        };
+      }
       return {
         kind: "insert",
         doc: {
           name,
-          role: (item.role || "班组长").trim(),
-          defaultShift: item.defaultShift || "day",
+          role: readText(item.role, "班组长"),
+          defaultShift: readShift(item.defaultShift, "day"),
           active: true,
           createdAt: nowStr,
         },
         buildResult: (_id) => ({ _id, name }),
       };
     }
-    if (op === "remove" && id) {
+    if (op === "remove" && typeof id === "string" && id) {
       return {
         kind: "softRemove",
         targetId: id,
@@ -317,10 +430,16 @@ function prepareMasterMutation(payload = {}, context = {}) {
   }
 
   if (entity === "furnace" && op === "add") {
-    const name = (item.name || "").trim();
-    if (!name) throw new Error("窑炉名称不能为空");
-    const nextIdx = (context.furnaceCount || 0) + 1;
-    const code = (item.code || `F${nextIdx}`).trim();
+    const name = readText(item.name);
+    if (!name) throw new BusinessError("窑炉名称不能为空");
+    const furnaces = context.existingFurnaces || [];
+    const usedNumbers = furnaces.map((f) => Number(/^F(\d+)$/.exec(f.code)?.[1]) || 0);
+    const nextIdx = Math.max(0, ...usedNumbers, ...furnaces.map((f) => f.sortOrder || 0)) + 1;
+    const code = readText(item.code) || `F${nextIdx}`;
+    if (!/^F[1-9]\d*$/.test(code)) throw new BusinessError("窑炉编号应为 F 加正整数");
+    if (furnaces.some((f) => f.code === code || f.name === name)) {
+      throw new BusinessError("窑炉编号或名称已存在");
+    }
     return {
       kind: "insert",
       doc: {
@@ -337,11 +456,15 @@ function prepareMasterMutation(payload = {}, context = {}) {
     };
   }
 
-  throw new Error("不支持的配置操作");
+  throw new BusinessError("不支持的配置操作");
 }
 
 module.exports = {
   parseOptionalNumber,
+  BusinessError,
+  readBizDate,
+  isBackfill,
+  verifyEnergyRevision,
   buildSwitchPlan,
   prepareOutputCreation,
   prepareTempCreation,

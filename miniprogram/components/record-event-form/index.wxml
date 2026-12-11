@@ -6,9 +6,9 @@
 
   <view class="form-item">
     <text class="form-label">发生时间</text>
-    <picker mode="time" value="{{timeStr}}" bindchange="onTimeChange">
+    <picker mode="time" value="{{timeStr || defaultTime}}" bindchange="onTimeChange">
       <view class="picker-box">
-        <text class="num">{{timeStr}}</text>
+        <text class="num">{{timeStr || defaultTime}}</text>
         <text class="muted">▾</text>
       </view>
     </picker>
@@ -19,5 +19,5 @@
     <input class="form-input" placeholder="如：4:10-4:40换加料机（3换6）" value="{{detail}}" bindinput="onDetailInput" />
   </view>
 
-  <button class="btn btn-primary" bindtap="onSubmit">保存工艺事件</button>
+  <button class="btn btn-primary" disabled="{{disabled}}" bindtap="onSubmit">保存工艺事件</button>
 </view>

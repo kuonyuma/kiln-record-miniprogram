@@ -1,12 +1,15 @@
 const dataService = require("../../core/dataService");
 const { registry } = require("../../plugins/index");
-const { inferBizDateAndShift } = require("../../shared/date");
+const { todayEast8BizDate } = require("../../shared/date");
 const { exportAndShareCsv } = require("../../utils/csvExport");
 const ui = require("../../utils/ui");
 
 Page({
   data: {
     bizDate: "",
+    ready: false,
+    submitting: false,
+    loadError: "",
     reportTabs: [],
     activeTab: "daily",
     showEnergy: true,
@@ -22,16 +25,16 @@ Page({
   },
 
   onLoad() {
-    this.setData({ bizDate: inferBizDateAndShift().bizDate });
+    this.setData({ bizDate: todayEast8BizDate() });
   },
 
   onShow() {
-    this.syncReportTabs();
-    this.loadReport();
+    if (!this._datePinned) this.setData({ bizDate: todayEast8BizDate() });
+    return this.loadReport();
   },
 
   onPullDownRefresh() {
-    this.loadReport().finally(() => wx.stopPullDownRefresh());
+    this.onShow().finally(() => wx.stopPullDownRefresh());
   },
 
   syncReportTabs() {
@@ -48,16 +51,27 @@ Page({
   },
 
   async loadReport() {
+    const seq = this._loadSeq = (this._loadSeq || 0) + 1;
+    const bizDate = this.data.bizDate;
+    this.setData({ ready: false, loadError: "" });
     try {
-      const report = await dataService.getDailyReport(this.data.bizDate);
-      this.setData({ report });
+      const report = await dataService.getDailyReport(bizDate);
+      if (seq !== this._loadSeq || bizDate !== this.data.bizDate) return;
+      registry.applyCloudOverrides(report.pluginOverrides);
+      this.syncReportTabs();
+      this.setData({ report, ready: true });
     } catch (err) {
-      ui.toast(err.message || "加载报表失败");
+      if (seq === this._loadSeq && bizDate === this.data.bizDate) {
+        this.setData({ loadError: err.message || "加载报表失败" });
+      }
     }
   },
 
   onDateChange(e) {
-    this.setData({ bizDate: e.detail.value }, () => this.loadReport());
+    if (this._submitting) return;
+    this._datePinned = e.detail.value !== todayEast8BizDate();
+    this.setData({ bizDate: e.detail.value });
+    return this.loadReport();
   },
 
   onTabChange(e) {
@@ -67,25 +81,30 @@ Page({
   async onDeleteRecord(e) {
     const { pluginId, id } = e.detail;
     const plugin = registry.get(pluginId);
-    if (!plugin || !plugin.collection) return;
+    if (!this.data.ready || !plugin?.collection) return;
 
-    const ok = await ui.confirm("确认删除", "删除后不可恢复，是否继续？");
-    if (!ok) return;
-    try {
-      await dataService.deleteRecord(plugin.collection, id);
-      ui.success("已删除");
-      this.loadReport();
-    } catch (err) {
-      ui.toast(err.message || "删除失败");
-    }
+    return ui.withSubmission(this, async () => {
+      const ok = await ui.confirm("确认撤销", "撤销后，这条记录将从报表中移除。");
+      if (!ok) return;
+      try {
+        await dataService.deleteRecord(plugin.collection, id);
+        ui.success("已撤销");
+        await this.loadReport();
+      } catch (err) {
+        ui.toast(err.message || "撤销失败");
+      }
+    });
   },
 
   async onExportCsv(e) {
     const exportType = (e.detail && e.detail.type) || "daily";
-    try {
-      await exportAndShareCsv(this.data.bizDate, exportType);
-    } catch (err) {
-      ui.toast(err.message || "导出失败");
-    }
+    if (!this.data.ready || this.data.report.bizDate !== this.data.bizDate) return;
+    return ui.withSubmission(this, async () => {
+      try {
+        await exportAndShareCsv(this.data.report, exportType);
+      } catch (err) {
+        ui.toast(err.message || "导出失败");
+      }
+    });
   },
 });

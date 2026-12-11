@@ -5,6 +5,7 @@ Component({
   properties: {
     temperatures: { type: Array, value: [] },
     furnaces: { type: Array, value: [] },
+    submitting: { type: Boolean, value: false },
   },
   data: {
     selectedFurnace: "ALL",

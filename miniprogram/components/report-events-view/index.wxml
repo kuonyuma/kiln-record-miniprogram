@@ -11,7 +11,7 @@
         <text class="rev-name">{{item.furnaceName}}</text>
         <text class="rev-type">{{item.eventType}}</text>
       </view>
-      <text class="rev-del" data-id="{{item._id}}" bindtap="onDelete">删</text>
+      <text class="rev-del" wx:if="{{item.canDelete && !submitting}}" data-id="{{item._id}}" bindtap="onDelete">撤销</text>
     </view>
     <text class="rev-desc">{{item.detail || item.productCode || '-'}}</text>
   </view>

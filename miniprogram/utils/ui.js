@@ -37,10 +37,23 @@ async function withLoading(title, taskFn) {
   }
 }
 
+async function withSubmission(page, taskFn) {
+  if (page._submitting) return;
+  page._submitting = true;
+  page.setData({ submitting: true });
+  try {
+    return await taskFn();
+  } finally {
+    page._submitting = false;
+    page.setData({ submitting: false });
+  }
+}
+
 module.exports = {
   toast,
   success,
   alert,
   confirm,
   withLoading,
+  withSubmission,
 };

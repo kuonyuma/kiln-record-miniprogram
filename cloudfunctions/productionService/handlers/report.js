@@ -1,94 +1,112 @@
 const { COLLECTIONS } = require("../shared/constants");
-const { buildDailyReport, generateDailyCsv, generateTempCsv } = require("../shared/reportCalc");
-const { cloud, db, _, fetchAll, todayBizDate } = require("../lib/db");
+const { BusinessError, readBizDate } = require("../shared/domainRules");
+const { buildDailyReport, buildRecordHints, buildReportCsv, displayRecord } = require("../shared/reportCalc");
+const { db, _, fetchAll, todayBizDate } = require("../lib/db");
+const { fetchRunsForDate, fetchRunTotals } = require("../lib/productionRuns");
+const { getFurnaces, getProducts, getPluginOverrides, getMasterData } = require("./master");
 
-async function getDailyReport(payload = {}) {
-  const bizDate = payload.bizDate || todayBizDate();
+function readDateRecords(collection, bizDate, projection) {
+  return fetchAll(collection, { bizDate, deleted: _.neq(true) }, projection);
+}
 
-  const [furnaces, outputs, temperatures, events, energies, candidateRuns] = await Promise.all([
-    fetchAll(COLLECTIONS.FURNACES, {}, "sortOrder", "asc"),
-    fetchAll(COLLECTIONS.OUTPUTS, { bizDate }, "recordedAt", "asc"),
-    fetchAll(COLLECTIONS.TEMPERATURES, { bizDate }, "measuredAt", "desc"),
-    fetchAll(COLLECTIONS.EVENTS, { bizDate }, "eventTime", "asc"),
+async function loadDailyReport(bizDate, currentBizDate, actor, includeRunTotals) {
+  const [furnaces, outputs, temperatures, events, energies, runs] = await Promise.all([
+    getFurnaces(),
+    readDateRecords(COLLECTIONS.OUTPUTS, bizDate),
+    readDateRecords(COLLECTIONS.TEMPERATURES, bizDate),
+    readDateRecords(COLLECTIONS.EVENTS, bizDate),
     fetchAll(COLLECTIONS.ENERGIES, { bizDate }),
-    fetchAll(
-      COLLECTIONS.RUNS,
-      _.or([{ status: "active" }, { startDate: _.lte(bizDate) }]),
-      "startDate",
-      "desc"
-    ),
+    fetchRunsForDate(bizDate),
   ]);
 
-  const relevantRuns = candidateRuns.filter(
-    (r) => r.status === "active" || (r.startDate <= bizDate && (!r.endDate || r.endDate >= bizDate))
-  );
-  const runIds = relevantRuns.map((r) => r._id).filter(Boolean);
-  const runOutputs = runIds.length > 0 ? await fetchAll(COLLECTIONS.OUTPUTS, { runId: _.in(runIds) }) : outputs;
-
+  const liveRunIds = new Set(furnaces.map((furnace) => furnace.currentRunId));
+  const validRuns = runs.filter((row) => row.status !== "active" || liveRunIds.has(row._id));
+  const runTotals = includeRunTotals ? await fetchRunTotals(validRuns.map((row) => row._id), bizDate) : undefined;
   const report = buildDailyReport({
-    bizDate,
-    furnaces,
-    outputs,
-    temperatures,
-    events,
-    energies,
-    runs: relevantRuns,
-    runOutputs,
+    bizDate, currentBizDate, actor, furnaces, outputs, temperatures, events, energies, runs: validRuns, runTotals,
   });
-
-  // 仅对当日无巡检记录的窑炉回填最近一条历史炉温快照，避免无谓的 N+1 查询
-  const missingFurnaces = report.furnaceReports.filter((fr) => !fr.latestTemp);
-  if (missingFurnaces.length > 0) {
-    const latestMap = {};
-    await Promise.all(
-      missingFurnaces.map(async (fr) => {
-        const res = await db
-          .collection(COLLECTIONS.TEMPERATURES)
-          .where({ furnaceCode: fr.furnaceCode })
-          .orderBy("measuredAt", "desc")
-          .limit(1)
-          .get();
-        if (res.data && res.data[0]) latestMap[fr.furnaceCode] = res.data[0];
-      })
-    );
-    report.furnaceReports = report.furnaceReports.map((fr) => ({
-      ...fr,
-      latestTemp: fr.latestTemp || latestMap[fr.furnaceCode] || null,
-    }));
+  if (!includeRunTotals) {
+    report.runSummaries = [];
+    report.furnaceReports = report.furnaceReports.map(({ events, ...furnace }) => furnace);
   }
-
   return report;
 }
 
-async function exportDailyCsv(payload = {}) {
-  const bizDate = payload.bizDate || todayBizDate();
-  const exportType = payload.exportType || "daily";
-  const report = await getDailyReport({ bizDate });
-
-  let csvContent = "";
-  let fileName = "";
-  if (exportType === "temperature") {
-    const map = Object.fromEntries(report.furnaceReports.map((f) => [f.furnaceCode, f.furnaceName]));
-    csvContent = generateTempCsv(bizDate, report.temperatures, map);
-    fileName = `炉温巡检记录_${bizDate}.csv`;
-  } else {
-    csvContent = generateDailyCsv(report);
-    fileName = `产量统计表_${bizDate}.csv`;
+async function fillDashboardTemperatures(report, actor) {
+  const furnaceCodes = report.furnaceReports.filter((row) => !row.latestTemp).map((row) => row.furnaceCode);
+  const latest = new Map();
+  for (let offset = 0; offset < furnaceCodes.length; offset += 50) {
+    // 先按炉定位最近生产日，再只读取这些日期的记录，以兼容旧版夜班时间。
+    const { list } = await db.collection(COLLECTIONS.TEMPERATURES).aggregate().match({
+      furnaceCode: _.in(furnaceCodes.slice(offset, offset + 50)),
+      bizDate: _.lt(report.bizDate),
+      deleted: _.neq(true),
+    }).group({ _id: "$furnaceCode", bizDate: _.aggregate.max("$bizDate") }).end();
+    if (!list.length) continue;
+    const days = list.map((row) => ({ furnaceCode: row._id, bizDate: row.bizDate, deleted: _.neq(true) }));
+    const [firstDay] = days;
+    const rows = await fetchAll(COLLECTIONS.TEMPERATURES, days.length === 1 ? firstDay : _.or(days));
+    for (const row of rows) {
+      const item = displayRecord(row, "measuredAt", actor);
+      const current = latest.get(row.furnaceCode);
+      if (!current || item.measuredAt >= current.measuredAt) latest.set(row.furnaceCode, item);
+    }
   }
-
-  let fileID = "";
-  if (payload.uploadToCloud) {
-    const uploadRes = await cloud.uploadFile({
-      cloudPath: `exports/${bizDate}/${Date.now()}_${exportType}.csv`,
-      fileContent: Buffer.from(csvContent, "utf8"),
-    });
-    fileID = uploadRes.fileID;
+  for (const row of report.furnaceReports) {
+    if (!row.latestTemp) row.latestTemp = latest.get(row.furnaceCode) || null;
   }
+}
 
-  return { fileName, csvContent, fileID };
+async function getDashboard(payload, actor) {
+  const currentBizDate = todayBizDate();
+  const bizDate = readBizDate(payload.bizDate, currentBizDate);
+  const [report, products, pluginOverrides] = await Promise.all([
+    loadDailyReport(bizDate, currentBizDate, actor, false), getProducts(), getPluginOverrides(),
+  ]);
+  await fillDashboardTemperatures(report, actor);
+  return { report, products, pluginOverrides, canWrite: actor.canWrite };
+}
+
+async function getDailyReport(payload, actor) {
+  const currentBizDate = todayBizDate();
+  const bizDate = readBizDate(payload.bizDate, currentBizDate);
+  const [report, pluginOverrides] = await Promise.all([
+    loadDailyReport(bizDate, currentBizDate, actor, true), getPluginOverrides(),
+  ]);
+  return { ...report, pluginOverrides };
+}
+
+async function getRecordHints(payload, actor) {
+  const bizDate = readBizDate(payload.bizDate, todayBizDate());
+  const [outputs, energies] = await Promise.all([
+    readDateRecords(COLLECTIONS.OUTPUTS, bizDate, {
+      _id: true, bizDate: true, furnaceCode: true, shift: true, productCode: true,
+      weightKg: true, recordedAt: true, createdAtMs: true, operatorOpenId: true,
+    }),
+    fetchAll(COLLECTIONS.ENERGIES, { bizDate }),
+  ]);
+  return buildRecordHints({ outputs, energies, actor });
+}
+
+async function getRecordContext(payload, actor) {
+  const [master, hints] = await Promise.all([getMasterData(), getRecordHints(payload, actor)]);
+  return { ...master, hints, canWrite: actor.canWrite };
+}
+
+async function exportDailyCsv(payload, actor) {
+  // 已安装旧客户端仍可导出小报表，兼容接口也不再上传云文件。
+  const report = await getDailyReport(payload, actor);
+  const csv = buildReportCsv(report, payload.exportType);
+  if (Buffer.byteLength(JSON.stringify(csv), "utf8") > 900 * 1024) {
+    throw new BusinessError("请更新小程序后在报表页导出");
+  }
+  return csv;
 }
 
 module.exports = {
+  getDashboard,
   getDailyReport,
+  getRecordHints,
+  getRecordContext,
   exportDailyCsv,
 };

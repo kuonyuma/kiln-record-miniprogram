@@ -31,6 +31,6 @@
       >{{item.label}}</view>
       <view class="fc-divider"></view>
     </block>
-    <view class="fc-action" bindtap="onSwitchState">转料 / 状态</view>
+    <view class="fc-action" wx:if="{{canSwitch}}" bindtap="onSwitchState">转料 / 状态</view>
   </view>
 </view>

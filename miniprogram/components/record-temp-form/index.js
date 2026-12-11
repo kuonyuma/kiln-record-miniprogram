@@ -1,11 +1,12 @@
 const { TEMP_STATUS_TAGS, TEMP_WARN_RANGE } = require("../../shared/constants");
-const { formatTime, composeBizDateTime } = require("../../shared/date");
 const ui = require("../../utils/ui");
 
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
-    bizDate: { type: String, value: "" },
+    defaultTime: { type: String, value: "" },
+    timeResetToken: { type: Number, value: 0 },
+    disabled: { type: Boolean, value: false },
     resetToken: { type: Number, value: 0 },
   },
   data: {
@@ -18,12 +19,10 @@ Component({
     statusTag: "正常",
     note: "",
   },
-  lifetimes: {
-    attached() {
-      this.setData({ timeStr: formatTime(new Date()) });
-    },
-  },
   observers: {
+    timeResetToken() {
+      this.setData({ timeStr: "" });
+    },
     resetToken(token) {
       if (token > 0) {
         this.setData({
@@ -33,7 +32,7 @@ Component({
           extraParam: "",
           statusTag: "正常",
           note: "",
-          timeStr: formatTime(new Date()),
+          timeStr: "",
         });
       }
     },
@@ -49,6 +48,7 @@ Component({
       this.setData({ statusTag: e.detail.value });
     },
     async onSubmit() {
+      if (this.properties.disabled || this._confirming) return;
       const { actualTemp, furnaceTemp, avgFurnaceTemp, extraParam, statusTag, note, timeStr } = this.data;
       const entries = [
         { label: "实际温度", val: actualTemp },
@@ -67,17 +67,22 @@ Component({
       });
       if (abnormal.length > 0) {
         const desc = abnormal.map((x) => `${x.label}=${x.val}℃`).join("、");
-        const ok = await ui.confirm(
-          "温度异常提醒",
-          `检测到 ${desc} 超出常规范围（${TEMP_WARN_RANGE.min}~${TEMP_WARN_RANGE.max}℃），确认保存？`
-        );
-        if (!ok) return;
+        this._confirming = true;
+        try {
+          const ok = await ui.confirm(
+            "温度异常提醒",
+            `检测到 ${desc} 超出常规范围（${TEMP_WARN_RANGE.min}~${TEMP_WARN_RANGE.max}℃），确认保存？`
+          );
+          if (!ok) return;
+        } finally {
+          this._confirming = false;
+        }
       }
 
       this.triggerEvent("submit", {
         pluginId: "temp",
         payload: {
-          measuredAt: composeBizDateTime(this.properties.bizDate, timeStr),
+          timeStr,
           actualTemp,
           furnaceTemp,
           avgFurnaceTemp,

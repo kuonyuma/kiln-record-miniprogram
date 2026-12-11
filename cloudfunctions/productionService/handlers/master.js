@@ -1,106 +1,172 @@
 const { COLLECTIONS, DEFAULT_FURNACES, DEFAULT_PRODUCTS, DEFAULT_STAFF } = require("../shared/constants");
-const { prepareMasterMutation } = require("../shared/domainRules");
-const { db, _, fetchAll, nowLocalStr, todayBizDate } = require("../lib/db");
+const { BusinessError, prepareMasterMutation } = require("../shared/domainRules");
+const { uniqueBy } = require("../shared/recordData");
+const { db, fetchAll, readDoc } = require("../lib/db");
+const { runMutation, stableId } = require("../lib/mutation");
 
-async function initCollections() {
-  const created = [];
+const MASTER_COLLECTIONS = new Map([
+  ["furnace", COLLECTIONS.FURNACES],
+  ["product", COLLECTIONS.PRODUCTS],
+  ["staff", COLLECTIONS.STAFF],
+]);
+
+async function ensureCollections() {
   for (const name of Object.values(COLLECTIONS)) {
     try {
       await db.createCollection(name);
-      created.push(name);
-    } catch (_) {
-      // 集合已存在时跳过
-    }
-  }
-
-  const today = todayBizDate();
-  const nowStr = nowLocalStr();
-
-  if ((await fetchAll(COLLECTIONS.FURNACES)).length === 0) {
-    for (const furnace of DEFAULT_FURNACES) {
-      let currentRunId = "";
-      if (furnace.status === "running" && furnace.currentProduct) {
-        const runRes = await db.collection(COLLECTIONS.RUNS).add({
-          data: {
-            furnaceCode: furnace.code,
-            productCode: furnace.currentProduct,
-            startDate: today,
-            startTime: nowStr,
-            endDate: "",
-            endTime: "",
-            status: "active",
-            initialWeightKg: 0,
-            createdAt: nowStr,
-          },
-        });
-        currentRunId = runRes._id;
+    } catch (error) {
+      // 只有确认集合可读取时才把创建失败视为重复初始化。
+      try {
+        await db.collection(name).limit(1).get();
+      } catch (_) {
+        throw error;
       }
-      await db.collection(COLLECTIONS.FURNACES).add({
-        data: { ...furnace, currentRunId, updatedAt: nowStr },
-      });
     }
   }
+}
 
-  if ((await fetchAll(COLLECTIONS.PRODUCTS)).length === 0) {
-    for (let i = 0; i < DEFAULT_PRODUCTS.length; i++) {
-      await db.collection(COLLECTIONS.PRODUCTS).add({
-        data: { code: DEFAULT_PRODUCTS[i], active: true, sortOrder: i + 1, createdAt: nowStr },
+async function catalogMutation(action, payload, actor, load, apply) {
+  // 事务只支持按文档 ID 访问。配置列表在事务外读取，再在事务内对照版本。
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const state = await readDoc(db, COLLECTIONS.SETTINGS, "catalog");
+    const revision = state?.revision || 0;
+    const rows = await load();
+    try {
+      return await runMutation(action, payload, actor, async (transaction, ctx) => {
+        const current = await readDoc(transaction, COLLECTIONS.SETTINGS, "catalog");
+        if ((current?.revision || 0) !== revision) {
+          throw new BusinessError("配置正在更新，请稍后重试", "CATALOG_CHANGED");
+        }
+        await transaction.collection(COLLECTIONS.SETTINGS).doc("catalog").set({
+          data: { revision: revision + 1 },
+        });
+        return apply(transaction, rows, ctx);
       });
+    } catch (error) {
+      if (error.code !== "CATALOG_CHANGED" || attempt === 4) throw error;
     }
   }
+}
 
-  if ((await fetchAll(COLLECTIONS.STAFF)).length === 0) {
-    for (const person of DEFAULT_STAFF) {
-      await db.collection(COLLECTIONS.STAFF).add({
-        data: { ...person, createdAt: nowStr },
+async function seedFurnaces(transaction, { nowStr, bizDate }) {
+  for (const furnace of DEFAULT_FURNACES) {
+    let currentRunId = "";
+    if (furnace.status === "running" && furnace.currentProduct) {
+      const run = await transaction.collection(COLLECTIONS.RUNS).add({
+        data: {
+          furnaceCode: furnace.code,
+          productCode: furnace.currentProduct,
+          startDate: bizDate,
+          startTime: nowStr,
+          endDate: "",
+          endTime: "",
+          status: "active",
+          initialWeightKg: 0,
+          createdAt: nowStr,
+        },
       });
+      currentRunId = run._id;
     }
+    await transaction.collection(COLLECTIONS.FURNACES).doc(furnace.code).set({
+      data: { ...furnace, currentRunId, updatedAt: nowStr, stateVersion: 0, stateChangedAt: nowStr },
+    });
   }
+}
 
-  return { collections: Object.values(COLLECTIONS), newlyCreated: created };
+async function initCollections(payload, actor) {
+  await ensureCollections();
+  const tables = Array.from(MASTER_COLLECTIONS.values());
+  return catalogMutation("initCollections", payload, actor,
+    () => Promise.all(tables.map((name) => db.collection(name).limit(1).get())),
+    async (transaction, [furnaces, products, staff], ctx) => {
+      if (!furnaces.data.length) await seedFurnaces(transaction, ctx);
+
+      if (!products.data.length) {
+        for (const [i, code] of DEFAULT_PRODUCTS.entries()) {
+          await transaction.collection(COLLECTIONS.PRODUCTS).doc(stableId(code)).set({
+            data: { code, active: true, sortOrder: i + 1, createdAt: ctx.nowStr },
+          });
+        }
+      }
+
+      if (!staff.data.length) {
+        for (const person of DEFAULT_STAFF) {
+          await transaction.collection(COLLECTIONS.STAFF).doc(stableId(person.name)).set({
+            data: { ...person, createdAt: ctx.nowStr },
+          });
+        }
+      }
+      return { collections: Object.values(COLLECTIONS) };
+    });
+}
+
+function bySortOrder(a, b) {
+  return (a.sortOrder || 0) - (b.sortOrder || 0);
+}
+
+async function getFurnaces() {
+  return uniqueBy(await fetchAll(COLLECTIONS.FURNACES), "code").sort(bySortOrder);
+}
+
+async function getProducts() {
+  return uniqueBy(await fetchAll(COLLECTIONS.PRODUCTS), "code").filter((p) => p.active !== false).sort(bySortOrder);
+}
+
+async function getPluginOverrides() {
+  const settings = await readDoc(db, COLLECTIONS.SETTINGS, "plugins");
+  return settings?.overrides || {};
 }
 
 async function getMasterData() {
-  const [furnaces, products, staff] = await Promise.all([
-    fetchAll(COLLECTIONS.FURNACES, {}, "sortOrder", "asc"),
-    fetchAll(COLLECTIONS.PRODUCTS, { active: _.neq(false) }, "sortOrder", "asc"),
-    fetchAll(COLLECTIONS.STAFF, { active: _.neq(false) }),
+  const [furnaces, products, staffRows, pluginOverrides] = await Promise.all([
+    getFurnaces(), getProducts(), fetchAll(COLLECTIONS.STAFF), getPluginOverrides(),
   ]);
-  return { furnaces, products, staff };
+  const staff = uniqueBy(staffRows, "name").filter((person) => person.active !== false);
+  return { furnaces, products, staff, pluginOverrides };
 }
 
-async function manageMasterData(payload = {}) {
-  const nowStr = nowLocalStr();
-  const colMap = {
-    product: COLLECTIONS.PRODUCTS,
-    staff: COLLECTIONS.STAFF,
-    furnace: COLLECTIONS.FURNACES,
-  };
-  const colName = colMap[payload.entity];
-  if (!colName) throw new Error("不支持的配置操作");
+async function manageMasterData(payload, actor) {
+  const colName = MASTER_COLLECTIONS.get(payload.entity);
+  if (!colName) throw new BusinessError("不支持的配置操作");
+  return catalogMutation("manageMasterData", payload, actor,
+    () => payload.op === "add" ? fetchAll(colName) : [],
+    async (transaction, rows, ctx) => {
+      const plan = prepareMasterMutation(payload, {
+        nowStr: ctx.nowStr,
+        existingProducts: uniqueBy(rows, "code"),
+        existingStaff: uniqueBy(rows, "name"),
+        existingFurnaces: rows,
+      });
+      if (plan.kind === "reactivate" || plan.kind === "softRemove") {
+        await transaction.collection(colName).doc(plan.targetId).update({ data: plan.patch });
+        return plan.result;
+      }
+      const id = plan.doc.code && payload.entity === "furnace" ? plan.doc.code : stableId(plan.doc.code || plan.doc.name);
+      await transaction.collection(colName).doc(id).set({ data: plan.doc });
+      return plan.buildResult(id);
+    });
+}
 
-  const context = { nowStr };
-  if (payload.entity === "product" && payload.op === "add") {
-    const allProducts = await fetchAll(COLLECTIONS.PRODUCTS);
-    context.existingProducts = allProducts;
-    context.productCount = allProducts.length;
-  } else if (payload.entity === "furnace" && payload.op === "add") {
-    const allFurnaces = await fetchAll(COLLECTIONS.FURNACES);
-    context.furnaceCount = allFurnaces.length;
+async function setPluginEnabled(payload, actor) {
+  const { id, enabled } = payload;
+  if (typeof id !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(id) ||
+      ["output", "constructor", "prototype"].includes(id) || typeof enabled !== "boolean") {
+    throw new BusinessError("无效的模块设置");
   }
-
-  const plan = prepareMasterMutation(payload, context);
-  if (plan.kind === "reactivate" || plan.kind === "softRemove") {
-    await db.collection(colName).doc(plan.targetId).update({ data: plan.patch });
-    return plan.result;
-  }
-
-  const res = await db.collection(colName).add({ data: plan.doc });
-  return plan.buildResult(res._id);
+  return runMutation("setPluginEnabled", payload, actor, async (transaction) => {
+    const settings = await readDoc(transaction, COLLECTIONS.SETTINGS, "plugins");
+    const overrides = { ...settings?.overrides, [id]: enabled };
+    await transaction.collection(COLLECTIONS.SETTINGS).doc("plugins").set({ data: { overrides } });
+    return overrides;
+  });
 }
 
 module.exports = {
   initCollections,
   getMasterData,
+  getFurnaces,
+  getProducts,
+  getPluginOverrides,
   manageMasterData,
+  setPluginEnabled,
 };

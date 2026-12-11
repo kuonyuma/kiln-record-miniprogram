@@ -9,6 +9,9 @@ const COLLECTIONS = {
   TEMPERATURES: "temperature_records",
   EVENTS: "process_events",
   ENERGIES: "energy_records",
+  USERS: "users",
+  SETTINGS: "service_settings",
+  REQUESTS: "mutation_requests",
 };
 
 const DELETABLE_COLLECTIONS = [

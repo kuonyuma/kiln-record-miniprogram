@@ -5,6 +5,7 @@ Component({
   properties: {
     furnace: { type: Object, value: {} },
     quickActions: { type: Array, value: [] },
+    canSwitch: { type: Boolean, value: false },
   },
   data: {
     badges: [],

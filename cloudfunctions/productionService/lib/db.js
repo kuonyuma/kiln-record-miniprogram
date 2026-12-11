@@ -3,33 +3,36 @@ const { nowEast8Str, inferEast8BizDateAndShift, todayEast8BizDate } = require(".
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
-const db = cloud.database();
+const db = cloud.database({ throwOnNotFound: false });
 const _ = db.command;
 const MAX_LIMIT = 100;
 
-/**
- * 分页拉取集合全量记录，避免云函数单次 100 条截断
- */
-async function fetchAll(collectionName, whereCond = {}, orderField = "", orderDir = "asc") {
+async function fetchAll(collectionName, condition, projection) {
   const col = db.collection(collectionName);
-  const { total = 0 } = await col.where(whereCond).count();
-  if (total === 0) return [];
-
-  const pages = Math.ceil(total / MAX_LIMIT);
-  const tasks = [];
-  for (let i = 0; i < pages; i++) {
-    let query = col.where(whereCond);
-    if (orderField) query = query.orderBy(orderField, orderDir);
-    tasks.push(query.skip(i * MAX_LIMIT).limit(MAX_LIMIT).get());
+  const rows = [];
+  let cursor;
+  while (true) {
+    const after = cursor === undefined ? null : { _id: _.gt(cursor) };
+    const filter = condition && after ? _.and([condition, after]) : condition || after;
+    let query = filter ? col.where(filter) : col;
+    if (projection) query = query.field(projection);
+    const { data = [] } = await query.orderBy("_id", "asc").limit(MAX_LIMIT).get();
+    rows.push(...data);
+    if (data.length < MAX_LIMIT) return rows;
+    const lastId = data[data.length - 1]._id;
+    if (lastId === undefined || lastId === cursor) throw new Error(`数据库分页游标无效: ${collectionName}`);
+    cursor = lastId;
   }
-
-  const results = await Promise.all(tasks);
-  return results.reduce((list, res) => list.concat(res.data || []), []);
 }
 
 async function findOne(collectionName, whereCond) {
-  const res = await db.collection(collectionName).where(whereCond).limit(1).get();
+  const res = await db.collection(collectionName).where(whereCond).orderBy("_id", "asc").limit(1).get();
   return (res.data && res.data[0]) || null;
+}
+
+async function readDoc(database, collection, id) {
+  const { data } = await database.collection(collection).doc(id).get();
+  return data || null;
 }
 
 function createServerContext(operatorOpenId = "") {
@@ -50,7 +53,7 @@ module.exports = {
   _,
   fetchAll,
   findOne,
-  nowLocalStr: () => nowEast8Str(),
+  readDoc,
   todayBizDate: () => todayEast8BizDate(),
   createServerContext,
 };

@@ -1,69 +1,114 @@
 const { COLLECTIONS } = require("../shared/constants");
 const {
+  BusinessError,
   prepareOutputCreation,
   prepareTempCreation,
   prepareEventCreation,
   prepareEnergyUpsert,
   validateDeleteTarget,
+  verifyEnergyRevision,
 } = require("../shared/domainRules");
-const { db, findOne, createServerContext } = require("../lib/db");
-const { switchFurnaceState } = require("./furnace");
+const { findRunAt, selectEnergyRecord } = require("../shared/recordData");
+const { fetchAll, readDoc } = require("../lib/db");
+const { runMutation } = require("../lib/mutation");
+const { fetchRunsForDate } = require("../lib/productionRuns");
+const { applySwitch, findFurnace, readCurrentRun } = require("./furnace");
 
-async function addOutputRecord(payload = {}, openid = "") {
-  const furnace = payload.furnaceCode
-    ? await findOne(COLLECTIONS.FURNACES, { code: payload.furnaceCode })
-    : null;
-  const ctx = createServerContext(openid);
-  const plan = prepareOutputCreation(furnace, payload, ctx);
-
-  let runId = plan.initialRunId;
-  if (plan.needsAutoSwitch) {
-    const sw = await switchFurnaceState(plan.autoSwitchPayload, openid);
-    runId = sw.runId;
-  }
-
-  const doc = plan.buildDoc(runId);
-  const res = await db.collection(COLLECTIONS.OUTPUTS).add({ data: doc });
-  return { _id: res._id, ...doc };
+async function insert(transaction, collection, doc) {
+  const { _id } = await transaction.collection(collection).add({ data: doc });
+  return { _id, ...doc };
 }
 
-async function addTempRecord(payload = {}, openid = "") {
-  const furnace = payload.furnaceCode
-    ? await findOne(COLLECTIONS.FURNACES, { code: payload.furnaceCode })
-    : null;
-  const doc = prepareTempCreation(furnace, payload, createServerContext(openid));
-  const res = await db.collection(COLLECTIONS.TEMPERATURES).add({ data: doc });
-  return { _id: res._id, ...doc };
+async function historicalRun(furnace, bizDate, time, productCode) {
+  const runs = await fetchRunsForDate(bizDate, furnace.code);
+  return findRunAt(runs, furnace, bizDate, time, productCode);
 }
 
-async function addProcessEvent(payload = {}, openid = "") {
-  const furnace = payload.furnaceCode
-    ? await findOne(COLLECTIONS.FURNACES, { code: payload.furnaceCode })
-    : null;
-  const doc = prepareEventCreation(furnace, payload, createServerContext(openid));
-  const res = await db.collection(COLLECTIONS.EVENTS).add({ data: doc });
-  return { _id: res._id, ...doc };
+async function addOutputRecord(payload, actor) {
+  const initial = await findFurnace(payload.furnaceCode);
+  return runMutation("addOutputRecord", payload, actor, async (transaction, ctx) => {
+    const furnace = await readDoc(transaction, COLLECTIONS.FURNACES, initial._id);
+    const plan = prepareOutputCreation(furnace, payload, ctx);
+
+    let runId = plan.initialRunId;
+    if (plan.backfill) {
+      const run = await historicalRun(furnace, plan.bizDate, plan.recordedAt, plan.productCode);
+      runId = run ? run._id : "";
+    } else if (plan.needsAutoSwitch) {
+      const result = await applySwitch(transaction, furnace, plan.autoSwitchPayload, ctx);
+      runId = result.runId;
+    } else {
+      await readCurrentRun(transaction, furnace);
+    }
+    return insert(transaction, COLLECTIONS.OUTPUTS, plan.buildDoc(runId));
+  });
 }
 
-async function saveEnergyRecord(payload = {}, openid = "") {
-  const ctx = createServerContext(openid);
-  const { bizDate, shift, data } = prepareEnergyUpsert(payload, ctx);
-  const existing = await findOne(COLLECTIONS.ENERGIES, { bizDate, shift });
-
-  if (existing) {
-    await db.collection(COLLECTIONS.ENERGIES).doc(existing._id).update({ data });
-    return { _id: existing._id, ...data };
-  }
-
-  const created = { ...data, createdAt: ctx.nowStr };
-  const res = await db.collection(COLLECTIONS.ENERGIES).add({ data: created });
-  return { _id: res._id, ...created };
+async function addFurnaceRecord(action, collection, prepare, timeField, payload, actor) {
+  const initial = await findFurnace(payload.furnaceCode);
+  return runMutation(action, payload, actor, async (transaction, ctx) => {
+    const furnace = await readDoc(transaction, COLLECTIONS.FURNACES, initial._id);
+    const doc = prepare(furnace, payload, ctx);
+    if (!doc.runId) {
+      const run = await historicalRun(furnace, doc.bizDate, doc[timeField], doc.productCode);
+      if (run) {
+        doc.runId = run._id;
+        doc.productCode = run.productCode;
+      }
+    }
+    return insert(transaction, collection, doc);
+  });
 }
 
-async function deleteRecord(payload = {}) {
+function addTempRecord(payload, actor) {
+  return addFurnaceRecord("addTempRecord", COLLECTIONS.TEMPERATURES, prepareTempCreation, "measuredAt", payload, actor);
+}
+
+function addProcessEvent(payload, actor) {
+  return addFurnaceRecord("addProcessEvent", COLLECTIONS.EVENTS, prepareEventCreation, "eventTime", payload, actor);
+}
+
+async function saveEnergyRecord(payload, actor) {
+  return runMutation("saveEnergyRecord", payload, actor, async (transaction, ctx) => {
+    const { bizDate, shift, data } = prepareEnergyUpsert(payload, ctx);
+    const key = `${bizDate}_${shift}`;
+    const canonical = await readDoc(transaction, COLLECTIONS.ENERGIES, key);
+    // 已上线的旧记录使用随机主键。沿用现有有效行，让已有历史索引与引用继续可用。
+    const legacy = canonical ? null : selectEnergyRecord(await fetchAll(COLLECTIONS.ENERGIES, { bizDate, shift }));
+    const id = legacy ? legacy._id : key;
+    const existing = legacy ? await readDoc(transaction, COLLECTIONS.ENERGIES, id) : canonical;
+    verifyEnergyRevision(existing, payload.expectedEnergyRevision);
+
+    const patch = { ...data, deleted: false, revision: (existing?.revision || 0) + 1 };
+    const ref = transaction.collection(COLLECTIONS.ENERGIES).doc(id);
+    if (existing) {
+      await ref.update({ data: patch });
+    } else {
+      patch.createdAt = ctx.nowStr;
+      await ref.set({ data: patch });
+    }
+    return { _id: id, ...patch };
+  });
+}
+
+async function deleteRecord(payload, actor) {
   validateDeleteTarget(payload.collection, payload.id);
-  await db.collection(payload.collection).doc(payload.id).remove();
-  return { deleted: true, id: payload.id };
+  return runMutation("deleteRecord", payload, actor, async (transaction, ctx) => {
+    const record = await readDoc(transaction, payload.collection, payload.id);
+    if (!record || !(actor.canManage || record.operatorOpenId === actor.openId)) {
+      throw new BusinessError("仅记录录入人或管理员可撤销", "FORBIDDEN");
+    }
+    if (!record.deleted) {
+      const data = { deleted: true, deletedBy: actor.openId, deletedAt: ctx.nowStr };
+      if (payload.collection === COLLECTIONS.ENERGIES) {
+        data.revision = (record.revision || 0) + 1;
+        data.updatedAt = ctx.nowStr;
+        data.updatedAtMs = ctx.nowMs;
+      }
+      await transaction.collection(payload.collection).doc(payload.id).update({ data });
+    }
+    return { deleted: true, id: payload.id };
+  });
 }
 
 module.exports = {

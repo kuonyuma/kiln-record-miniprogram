@@ -11,6 +11,8 @@ const MASTER_ITEM_BUILDERS = {
 Page({
   data: {
     modeInfo: { mode: "local", env: "", label: "" },
+    access: {},
+    submitting: false,
     plugins: [],
     furnaces: [],
     products: [],
@@ -27,86 +29,105 @@ Page({
   },
 
   async loadData() {
-    this.setData({
-      modeInfo: dataService.getModeInfo(),
-      plugins: registry.listAll(),
-    });
+    const seq = this._loadSeq = (this._loadSeq || 0) + 1;
+    this.setData({ modeInfo: dataService.getModeInfo() });
     try {
+      const access = await dataService.getAccess();
+      if (seq !== this._loadSeq) return;
+      this.setData({ access });
+      if (!access.role) return;
       const master = await dataService.getMasterData();
+      if (seq !== this._loadSeq) return;
+      registry.applyCloudOverrides(master.pluginOverrides);
       this.setData({
+        plugins: registry.listAll(),
         furnaces: master.furnaces || [],
         products: master.products || [],
         staff: master.staff || [],
       });
     } catch (err) {
-      ui.toast(err.message || "加载配置失败");
+      if (seq === this._loadSeq) ui.toast(err.message || "加载配置失败");
     }
   },
 
-  onTogglePlugin(e) {
+  async onTogglePlugin(e) {
+    if (!this.data.access.canManage) return;
     const id = e.currentTarget.dataset.id;
     const enabled = Boolean(e.detail.value);
-    registry.setEnabled(id, enabled);
-    this.setData({ plugins: registry.listAll() });
-    ui.toast(enabled ? "已启用模块" : "已关闭模块");
+    return ui.withSubmission(this, async () => {
+      try {
+        if (this.data.modeInfo.mode === "cloud") {
+          registry.applyCloudOverrides(await dataService.setPluginEnabled(id, enabled));
+        } else {
+          registry.setEnabled(id, enabled);
+        }
+        ui.toast(enabled ? "已启用模块" : "已关闭模块");
+      } catch (err) {
+        ui.toast(err.message || "更新模块设置失败");
+      } finally {
+        this.setData({ plugins: registry.listAll() });
+      }
+    });
   },
 
   async onInitCloud() {
-    try {
-      const res = await ui.withLoading("正在初始化...", () => dataService.initCloudCollections());
-      await ui.alert(
-        "初始化完成",
-        `已确认 ${(res.collections || []).length} 个云数据库集合并写入默认配置。`
-      );
-      this.loadData();
-    } catch (err) {
-      await ui.alert(
-        "提示",
-        err.message || "请先填写 env 并部署 productionService 云函数。"
-      );
-    }
+    if (!this.data.access.canManage || this.data.modeInfo.mode !== "cloud") return;
+    return ui.withSubmission(this, async () => {
+      try {
+        const res = await ui.withLoading("正在初始化...", () => dataService.initCloudCollections());
+        await ui.alert("初始化完成", `已确认 ${res.collections.length} 个云数据库集合。`);
+        await this.loadData();
+      } catch (err) {
+        await ui.alert("初始化失败", err.message || "请检查云函数部署状态");
+      }
+    });
   },
 
   async onResetDemo() {
-    const ok = await ui.confirm("重置演示数据", "将恢复初始 11.28 产量与 5 号炉温度示例数据？");
-    if (!ok) return;
-    dataService.resetLocalDemoData();
-    ui.success("已重置");
-    this.loadData();
+    if (this.data.modeInfo.mode !== "local") return;
+    return ui.withSubmission(this, async () => {
+      const ok = await ui.confirm("重置演示数据", "将恢复初始 11.28 产量与 5 号炉温度示例数据？");
+      if (!ok) return;
+      try {
+        dataService.resetLocalDemoData();
+        ui.success("已重置");
+        await this.loadData();
+      } catch (err) {
+        ui.toast(err.message || "重置失败");
+      }
+    });
   },
 
   async onAddMasterItem(e) {
     const { entity, value } = e.detail;
     const buildItem = MASTER_ITEM_BUILDERS[entity];
-    if (!buildItem) return;
+    if (!this.data.access.canManage || typeof buildItem !== "function") return;
 
-    try {
-      await dataService.manageMasterData({
-        entity,
-        op: "add",
-        item: buildItem(value),
-      });
-      this.setData({
-        [`resetTokens.${entity}`]: (this.data.resetTokens[entity] || 0) + 1,
-      });
-      ui.success("已添加");
-      this.loadData();
-    } catch (err) {
-      ui.toast(err.message || "添加失败");
-    }
+    return ui.withSubmission(this, async () => {
+      try {
+        await dataService.manageMasterData({ entity, op: "add", item: buildItem(value) });
+        this.setData({ [`resetTokens.${entity}`]: (this.data.resetTokens[entity] || 0) + 1 });
+        ui.success("已添加");
+        await this.loadData();
+      } catch (err) {
+        ui.toast(err.message || "添加失败");
+      }
+    });
   },
 
   async onRemoveMasterItem(e) {
+    if (!this.data.access.canManage) return;
     const { entity, id, label } = e.detail;
-    const ok = await ui.confirm("确认移除", `确定移除「${label}」吗？（不影响历史统计）`);
-    if (!ok) return;
-
-    try {
-      await dataService.manageMasterData({ entity, op: "remove", id });
-      ui.success("已移除");
-      this.loadData();
-    } catch (err) {
-      ui.toast(err.message || "移除失败");
-    }
+    return ui.withSubmission(this, async () => {
+      const ok = await ui.confirm("确认移除", `确定移除「${label}」吗？`);
+      if (!ok) return;
+      try {
+        await dataService.manageMasterData({ entity, op: "remove", id });
+        ui.success("已移除");
+        await this.loadData();
+      } catch (err) {
+        ui.toast(err.message || "移除失败");
+      }
+    });
   },
 });

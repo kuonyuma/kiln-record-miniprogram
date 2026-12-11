@@ -69,6 +69,7 @@ module.exports = {
               shiftShort: s.shortName,
               productCode: it.productCode,
               weightKg: it.weightKg,
+              canDelete: it.canDelete,
             });
           }
         });

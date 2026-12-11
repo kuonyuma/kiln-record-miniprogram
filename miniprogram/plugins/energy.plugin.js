@@ -24,7 +24,8 @@ module.exports = {
   extractRecordHints(report = {}, { shift } = {}) {
     const shiftSummary = (report.shiftSummaries || []).find((s) => s.code === shift);
     return {
-      currentShiftGas: shiftSummary && shiftSummary.gasM3 > 0 ? String(shiftSummary.gasM3) : "",
+      currentShiftGas: shiftSummary?.hasEnergy ? String(shiftSummary.gasM3) : "",
+      energyRevision: shiftSummary?.energyRevision ?? null,
     };
   },
 

@@ -1,4 +1,6 @@
 const { cloud } = require("./lib/db");
+const { getAccess, requireAccess } = require("./lib/access");
+const { BusinessError } = require("./shared/domainRules");
 const master = require("./handlers/master");
 const furnace = require("./handlers/furnace");
 const records = require("./handlers/records");
@@ -7,41 +9,52 @@ const report = require("./handlers/report");
 /**
  * Action 路由表（插件式扩展：新增能力只需在此注册 handler）
  */
-const ACTION_HANDLERS = {
-  initCollections: master.initCollections,
-  getMasterData: master.getMasterData,
-  manageMasterData: master.manageMasterData,
+const ACTION_HANDLERS = new Map([
+  ["getAccess", ["identity", (_, actor) => actor]],
+  ["initCollections", ["admin", master.initCollections]],
+  ["getMasterData", ["read", master.getMasterData]],
+  ["manageMasterData", ["admin", master.manageMasterData]],
+  ["setPluginEnabled", ["admin", master.setPluginEnabled]],
+  ["switchFurnaceState", ["write", furnace.switchFurnaceState]],
+  ["addOutputRecord", ["write", records.addOutputRecord]],
+  ["addTempRecord", ["write", records.addTempRecord]],
+  ["addProcessEvent", ["write", records.addProcessEvent]],
+  ["saveEnergyRecord", ["write", records.saveEnergyRecord]],
+  ["deleteRecord", ["write", records.deleteRecord]],
+  ["getDashboard", ["read", report.getDashboard]],
+  ["getDailyReport", ["read", report.getDailyReport]],
+  ["getRecordContext", ["read", report.getRecordContext]],
+  ["getRecordHints", ["read", report.getRecordHints]],
+  ["exportDailyCsv", ["read", report.exportDailyCsv]],
+]);
 
-  switchFurnaceState: furnace.switchFurnaceState,
+exports.main = async (event) => {
+  const action = event && (event.action || event.type);
 
-  addOutputRecord: records.addOutputRecord,
-  addTempRecord: records.addTempRecord,
-  addProcessEvent: records.addProcessEvent,
-  saveEnergyRecord: records.saveEnergyRecord,
-  deleteRecord: records.deleteRecord,
-
-  getDashboard: report.getDailyReport,
-  getDailyReport: report.getDailyReport,
-  exportDailyCsv: report.exportDailyCsv,
-};
-
-exports.main = async (event = {}) => {
-  const { OPENID } = cloud.getWXContext();
-  const action = event.action || event.type;
-  const payload = event.payload || event;
-  const handler = ACTION_HANDLERS[action];
-
-  if (!handler) {
-    return { success: false, errMsg: `未知操作: ${action}` };
-  }
+  const route = ACTION_HANDLERS.get(action);
+  if (!route) return { success: false, code: "UNKNOWN_ACTION", errMsg: "未知操作" };
 
   try {
-    const data = await handler(payload, OPENID);
+    const payload = event.payload === undefined ? event : event.payload;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new BusinessError("无效的请求参数");
+    }
+    const { OPENID } = cloud.getWXContext();
+    const actor = await getAccess(OPENID);
+    const [permission, handler] = route;
+    if (permission !== "identity") requireAccess(actor, permission);
+    const data = await handler(payload, actor);
     return { success: true, data };
-  } catch (err) {
-    return {
-      success: false,
-      errMsg: err && err.message ? err.message : String(err),
-    };
+  } catch (error) {
+    if (error instanceof BusinessError) {
+      return { success: false, code: error.code, errMsg: error.message };
+    }
+    console.error("[productionService]", {
+      action,
+      code: error.code || error.errCode,
+      requestId: error.requestId,
+      stack: error.stack || String(error),
+    });
+    return { success: false, code: "SERVICE_ERROR", errMsg: "云服务暂时不可用，请稍后重试" };
   }
 };

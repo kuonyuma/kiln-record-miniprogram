@@ -1,13 +1,14 @@
 // AUTO-SYNCED SHARED MODULE — 请仅修改仓库根目录 shared/reportCalc.js，并运行 pwsh ./scripts/sync-shared.ps1
 
 const { SHIFTS } = require("./constants");
-const { daysBetweenInclusive } = require("./date");
+const { daysBetweenInclusive, normalizeBizDateTime } = require("./date");
+const { uniqueBy, selectEnergyRecord, energyRevision, runOverlapsDate } = require("./recordData");
 
 function roundNumber(value, digits = 2) {
   const num = Number(value);
   if (!Number.isFinite(num)) return 0;
   const factor = Math.pow(10, digits);
-  return Math.round(num * factor) / factor;
+  return Number.isFinite(num * factor) ? Math.round(num * factor) / factor : num;
 }
 
 function escapeCsvCell(value) {
@@ -36,6 +37,7 @@ function buildShiftTimeline(records = []) {
       recordedAt: rec.recordedAt,
       createdAtMs: rec.createdAtMs || 0,
       note: rec.note || "",
+      canDelete: rec.canDelete,
     });
     if (currentProd) prevProduct = currentProd;
   });
@@ -43,8 +45,56 @@ function buildShiftTimeline(records = []) {
   return timeline;
 }
 
+function displayRecord(record, timeField, actor) {
+  const { operatorOpenId, ...item } = record;
+  return {
+    ...item,
+    [timeField]: normalizeBizDateTime(item.bizDate, item[timeField]),
+    canDelete: actor.role === "admin" || Boolean(actor.canWrite && actor.openId && operatorOpenId === actor.openId),
+  };
+}
+
+function byTime(field) {
+  return (a, b) => (a[field] || "").localeCompare(b[field] || "") ||
+    (a.createdAtMs || 0) - (b.createdAtMs || 0) ||
+    (a._id || "").localeCompare(b._id || "");
+}
+
+function buildRecordHints({ outputs, energies, actor }) {
+  const byFurnace = new Map();
+  const sorted = outputs.filter((row) => !row.deleted)
+    .map((row) => displayRecord(row, "recordedAt", actor))
+    .sort(byTime("recordedAt"));
+  for (const row of sorted) {
+    if (!byFurnace.has(row.furnaceCode)) byFurnace.set(row.furnaceCode, []);
+    byFurnace.get(row.furnaceCode).push(row);
+  }
+  return {
+    furnaceReports: Array.from(byFurnace, ([furnaceCode, rows]) => ({
+      furnaceCode,
+      shifts: SHIFTS.map((shift) => ({
+        shortName: shift.shortName,
+        items: rows.filter((row) => row.shift === shift.code).map((row) => ({
+          kind: "weight",
+          _id: row._id,
+          productCode: row.productCode,
+          weightKg: row.weightKg,
+          canDelete: row.canDelete,
+        })),
+      })),
+    })),
+    shiftSummaries: SHIFTS.map(({ code }) => {
+      const energy = selectEnergyRecord(energies.filter((row) => row.shift === code));
+      const hasEnergy = Boolean(energy && !energy.deleted);
+      return { code, hasEnergy, gasM3: hasEnergy ? energy.gasM3 : 0, energyRevision: energyRevision(energy) };
+    }),
+  };
+}
+
 function buildDailyReport({
   bizDate,
+  currentBizDate = bizDate,
+  actor = {},
   furnaces = [],
   outputs = [],
   temperatures = [],
@@ -52,10 +102,20 @@ function buildDailyReport({
   energies = [],
   runs = [],
   runOutputs = [],
+  runTotals,
 }) {
-  const sortedFurnaces = [...furnaces].sort(
+  const sortedFurnaces = uniqueBy(furnaces, "code").sort(
     (a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)
   );
+  const furnaceMap = new Map(sortedFurnaces.map((furnace) => [furnace.code, furnace]));
+  const relevantRuns = runs.filter((run) => runOverlapsDate(run, bizDate) &&
+    (run.status !== "active" || furnaceMap.get(run.furnaceCode)?.currentRunId === run._id));
+  const dayOutputs = outputs.filter((row) => !row.deleted)
+    .map((row) => displayRecord(row, "recordedAt", actor)).sort(byTime("recordedAt"));
+  const dayEvents = events.filter((row) => !row.deleted)
+    .map((row) => displayRecord(row, "eventTime", actor)).sort(byTime("eventTime")).reverse();
+  const dayTemps = temperatures.filter((row) => !row.deleted)
+    .map((row) => displayRecord(row, "measuredAt", actor)).sort(byTime("measuredAt")).reverse();
 
   const shiftTotalsMap = {};
   const energyByShift = {};
@@ -70,27 +130,24 @@ function buildDailyReport({
     };
   });
 
-  energies.forEach((item) => {
-    if (!item || !item.shift) return;
-    energyByShift[item.shift] = item;
-    if (shiftTotalsMap[item.shift]) {
-      shiftTotalsMap[item.shift].gasM3 = roundNumber(item.gasM3 || 0);
-      if (item.leaderName) {
-        shiftTotalsMap[item.shift].leaderName = item.leaderName;
-      }
-    }
+  SHIFTS.forEach(({ code }) => {
+    const item = selectEnergyRecord(energies.filter((row) => row.shift === code));
+    if (!item || item.deleted) return;
+    energyByShift[code] = item;
+    shiftTotalsMap[code].gasM3 = roundNumber(item.gasM3 || 0);
+    if (item.leaderName) shiftTotalsMap[code].leaderName = item.leaderName;
   });
 
   const furnaceReports = sortedFurnaces.map((furnace) => {
-    const fOutputs = outputs
-      .filter((r) => r.furnaceCode === furnace.code)
-      .sort((a, b) => (a.recordedAt || "").localeCompare(b.recordedAt || ""));
-    const fEvents = events
-      .filter((e) => e.furnaceCode === furnace.code)
-      .sort((a, b) => (a.eventTime || "").localeCompare(b.eventTime || ""));
-    const fTemps = temperatures
-      .filter((t) => t.furnaceCode === furnace.code)
-      .sort((a, b) => (b.measuredAt || "").localeCompare(a.measuredAt || ""));
+    const fOutputs = dayOutputs.filter((r) => r.furnaceCode === furnace.code);
+    const fEvents = dayEvents.filter((e) => e.furnaceCode === furnace.code).reverse();
+    const fTemps = dayTemps.filter((t) => t.furnaceCode === furnace.code);
+    const fRuns = relevantRuns.filter((run) => run.furnaceCode === furnace.code);
+    const endOfDayRun = fRuns.find((run) => !run.endDate || run.endDate > bizDate);
+    const isCurrent = bizDate === currentBizDate;
+    const status = isCurrent ? furnace.status : endOfDayRun ? "running" : "stopped";
+    const currentProduct = isCurrent ? furnace.currentProduct : endOfDayRun?.productCode;
+    const currentRunId = isCurrent ? furnace.currentRunId : endOfDayRun?._id;
 
     const shiftDetails = SHIFTS.map((shiftMeta) => {
       const items = fOutputs.filter((r) => r.shift === shiftMeta.code);
@@ -130,7 +187,8 @@ function buildDailyReport({
       new Set(
         [
           ...fOutputs.map((r) => r.productCode),
-          furnace.status === "running" ? furnace.currentProduct : "",
+          ...fRuns.map((run) => run.productCode),
+          status === "running" ? currentProduct : "",
         ].filter(Boolean)
       )
     );
@@ -139,9 +197,10 @@ function buildDailyReport({
       furnaceCode: furnace.code,
       furnaceName: furnace.name,
       category: furnace.category || "production",
-      status: furnace.status || "stopped",
-      currentProduct: furnace.currentProduct || "",
-      currentRunId: furnace.currentRunId || "",
+      status: status || "stopped",
+      stateVersion: isCurrent ? furnace.stateVersion || 0 : 0,
+      currentProduct: currentProduct || "",
+      currentRunId: currentRunId || "",
       productsToday,
       totalWeightKg: furnaceTotalKg,
       shifts: shiftDetails,
@@ -159,31 +218,20 @@ function buildDailyReport({
     shiftSummaries.reduce((sum, s) => sum + s.gasM3, 0)
   );
 
-  const outputsByRunId = {};
+  const weightsByRun = new Map();
   (runOutputs.length ? runOutputs : outputs).forEach((rec) => {
-    if (!rec.runId) return;
-    if (!outputsByRunId[rec.runId]) outputsByRunId[rec.runId] = [];
-    outputsByRunId[rec.runId].push(rec);
+    if (rec.deleted || !rec.runId || rec.bizDate > bizDate) return;
+    weightsByRun.set(rec.runId, (weightsByRun.get(rec.runId) || 0) + Number(rec.weightKg || 0));
   });
 
   const furnaceNameMap = Object.fromEntries(
     sortedFurnaces.map((f) => [f.code, f.name])
   );
 
-  const runSummaries = runs
-    .filter((run) => {
-      const start = run.startDate || "";
-      const end = run.endDate || bizDate;
-      return !start || (start <= bizDate && end >= bizDate) || run.status === "active";
-    })
+  const runSummaries = relevantRuns
     .map((run) => {
-      const recs = (outputsByRunId[run._id] || []).filter(
-        (r) => !bizDate || !r.bizDate || r.bizDate <= bizDate
-      );
-      const totalWeightKg = roundNumber(
-        Number(run.initialWeightKg || 0) +
-          recs.reduce((sum, r) => sum + Number(r.weightKg || 0), 0)
-      );
+      const weight = runTotals ? runTotals.get(run._id) : weightsByRun.get(run._id);
+      const totalWeightKg = roundNumber(Number(run.initialWeightKg || 0) + (weight || 0));
       const effectiveEndDate =
         run.endDate && run.endDate <= bizDate ? run.endDate : bizDate;
       const startDate = run.startDate || bizDate;
@@ -196,7 +244,7 @@ function buildDailyReport({
         productCode: run.productCode,
         startDate,
         endDate: effectiveEndDate,
-        status: run.status || "active",
+        status: run.endDate && run.endDate <= bizDate ? "finished" : "active",
         days,
         totalWeightKg,
         summaryText: `${run.productCode} ${startDate.slice(5)}～${effectiveEndDate.slice(5)} 共计${days}天 ${totalWeightKg} kg`,
@@ -211,12 +259,8 @@ function buildDailyReport({
     shiftSummaries,
     furnaceReports,
     runSummaries,
-    temperatures: [...temperatures].sort((a, b) =>
-      (b.measuredAt || "").localeCompare(a.measuredAt || "")
-    ),
-    events: [...events].sort((a, b) =>
-      (b.eventTime || "").localeCompare(a.eventTime || "")
-    ),
+    temperatures: dayTemps,
+    events: dayEvents,
   };
 }
 
@@ -333,11 +377,28 @@ function generateTempCsv(bizDate, temperatures = [], furnaceNameMap = {}) {
   return "\uFEFF" + lines.join("\r\n");
 }
 
+function buildReportCsv(report, exportType = "daily") {
+  if (exportType === "temperature") {
+    const names = Object.fromEntries(report.furnaceReports.map((f) => [f.furnaceCode, f.furnaceName]));
+    return {
+      fileName: `炉温巡检记录_${report.bizDate}.csv`,
+      csvContent: generateTempCsv(report.bizDate, report.temperatures, names),
+    };
+  }
+  return {
+    fileName: `产量统计表_${report.bizDate}.csv`,
+    csvContent: generateDailyCsv(report),
+  };
+}
+
 module.exports = {
   roundNumber,
   escapeCsvCell,
   buildShiftTimeline,
   buildDailyReport,
+  buildRecordHints,
+  buildReportCsv,
+  displayRecord,
   generateDailyCsv,
   generateTempCsv,
 };

@@ -2,6 +2,7 @@ Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
     events: { type: Array, value: [] },
+    submitting: { type: Boolean, value: false },
   },
   data: {
     formattedEvents: [],

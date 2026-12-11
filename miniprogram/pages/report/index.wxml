@@ -1,30 +1,33 @@
 <view class="page-container">
   <date-switcher value="{{bizDate}}" bind:change="onDateChange" />
-  <seg-tabs tabs="{{reportTabs}}" active-id="{{activeTab}}" bind:change="onTabChange" />
+  <view class="empty-state" wx:if="{{!ready}}">{{loadError || '正在加载'}}</view>
+  <seg-tabs wx:if="{{ready}}" tabs="{{reportTabs}}" active-id="{{activeTab}}" bind:change="onTabChange" />
 
   <report-daily-view
-    wx:if="{{activeTab === 'daily'}}"
+    wx:if="{{ready && activeTab === 'daily'}}"
     report="{{report}}"
     show-energy="{{showEnergy}}"
     bind:export="onExportCsv"
   />
 
   <report-runs-view
-    wx:if="{{activeTab === 'runs'}}"
+    wx:if="{{ready && activeTab === 'runs'}}"
     runs="{{report.runSummaries}}"
   />
 
   <report-temp-view
-    wx:if="{{activeTab === 'temp'}}"
+    wx:if="{{ready && activeTab === 'temp'}}"
     temperatures="{{report.temperatures}}"
     furnaces="{{report.furnaceReports}}"
+    submitting="{{submitting}}"
     bind:export="onExportCsv"
     bind:delete="onDeleteRecord"
   />
 
   <report-events-view
-    wx:if="{{activeTab === 'events'}}"
+    wx:if="{{ready && activeTab === 'events'}}"
     events="{{report.events}}"
+    submitting="{{submitting}}"
     bind:delete="onDeleteRecord"
   />
 </view>

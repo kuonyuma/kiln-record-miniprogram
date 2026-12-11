@@ -17,6 +17,7 @@
       type="digit"
       placeholder="如 2435"
       value="{{gasM3}}"
+      disabled="{{disabled}}"
       bindinput="onGasInput"
     />
   </view>
@@ -25,11 +26,11 @@
     <view class="form-row">
       <view class="form-col">
         <text class="form-label">起表读数</text>
-        <input class="form-input num" type="digit" placeholder="交班前" value="{{meterStart}}" data-field="meterStart" bindinput="onMeterInput" />
+        <input class="form-input num" type="digit" placeholder="交班前" value="{{meterStart}}" disabled="{{disabled}}" data-field="meterStart" bindinput="onMeterInput" />
       </view>
       <view class="form-col">
         <text class="form-label">止表读数</text>
-        <input class="form-input num" type="digit" placeholder="交班后" value="{{meterEnd}}" data-field="meterEnd" bindinput="onMeterInput" />
+        <input class="form-input num" type="digit" placeholder="交班后" value="{{meterEnd}}" disabled="{{disabled}}" data-field="meterEnd" bindinput="onMeterInput" />
       </view>
     </view>
     <view class="ref-calc">
@@ -42,5 +43,5 @@
     <input class="form-input" placeholder="如表计更换等说明" value="{{note}}" bindinput="onNoteInput" />
   </view>
 
-  <button class="btn btn-primary" bindtap="onSubmit">保存本班天然气</button>
+  <button class="btn btn-primary" disabled="{{disabled}}" bindtap="onSubmit">保存本班天然气</button>
 </view>

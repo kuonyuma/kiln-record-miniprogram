@@ -1,0 +1,229 @@
+const assert = require("node:assert/strict");
+const dataService = require("../miniprogram/core/dataService");
+const { registry } = require("../miniprogram/plugins");
+
+function createPage(path) {
+  let definition;
+  global.Page = (page) => { definition = page; };
+  require(path);
+  return {
+    ...definition,
+    data: structuredClone(definition.data),
+    setData(patch) { Object.assign(this.data, patch); },
+  };
+}
+
+function pendingResponse(requests, bizDate) {
+  return new Promise((resolve) => { requests.set(bizDate, resolve); });
+}
+
+const selectDate = (value) => ({ detail: { value } });
+
+async function verifyPageConcurrency(app) {
+  const dashboard = createPage("../miniprogram/pages/dashboard/index");
+  const report = createPage("../miniprogram/pages/report/index");
+  const record = createPage("../miniprogram/pages/record/index");
+  const first = "2026-12-05";
+  const last = "2026-12-06";
+  const oldService = { ...dataService };
+  const dashboardRequests = new Map();
+  const reportRequests = new Map();
+  const hintRequests = new Map();
+  const toasts = [];
+  const realNow = Date.now;
+  Object.assign(wx, {
+    showLoading() {},
+    hideLoading() {},
+    showToast: (event) => toasts.push(event.title),
+  });
+  app.globalData.mode = "local";
+  try {
+    dataService.getDashboard = (day) => pendingResponse(dashboardRequests, day);
+    dataService.getDailyReport = (day) => pendingResponse(reportRequests, day);
+    const dashboards = [dashboard.onDateChange(selectDate(first)), dashboard.onDateChange(selectDate(last))];
+    dashboardRequests.get(last)({ report: { bizDate: last, grandTotalWeightKg: 55 }, canWrite: true });
+    dashboardRequests.get(first)({ report: { bizDate: first, grandTotalWeightKg: 1 }, canWrite: true });
+    await Promise.all(dashboards);
+    assert.equal(dashboard.data.bizDate, last);
+    assert.equal(dashboard.data.report.grandTotalWeightKg, 55);
+    const reports = [report.onDateChange(selectDate(first)), report.onDateChange(selectDate(last))];
+    reportRequests.get(last)({ bizDate: last, grandTotalWeightKg: 22 });
+    reportRequests.get(first)({ bizDate: first, grandTotalWeightKg: 3 });
+    await Promise.all(reports);
+    assert.equal(report.data.report.bizDate, last);
+    assert.equal(report.data.report.grandTotalWeightKg, 22);
+
+    const hints = (day, mid) => ({
+      shiftSummaries: [
+        { code: "day", hasEnergy: true, gasM3: day, energyRevision: "day:1" },
+        { code: "mid", hasEnergy: true, gasM3: mid, energyRevision: "mid:2" },
+      ],
+    });
+    let contextRequests = 0;
+    dataService.getRecordContext = async () => {
+      contextRequests++;
+      return {
+        canWrite: true,
+        furnaces: [
+          { code: "F1", name: "一号炉", status: "running", currentProduct: "A" },
+          { code: "F2", name: "二号炉", status: "stopped", currentProduct: "" },
+        ],
+        hints: hints(11, 22),
+      };
+    };
+    dataService.getRecordHints = (day) => pendingResponse(hintRequests, day);
+    record.onLoad();
+    await record.onShow();
+    assert.equal(record.data.productCode, "A");
+    app.globalData.pendingRecordIntent = { furnaceCode: "F2", bizDate: "2026-12-07", pluginId: "output" };
+    await record.onShow();
+    assert.equal(record.data.furnaceCode, "F2");
+    assert.equal(record.data.productCode, "");
+    record.onShiftChange({ currentTarget: { dataset: { code: "mid" } } });
+    record.onFurnaceChange(selectDate("F1"));
+    assert.equal(contextRequests, 2);
+    assert.equal(hintRequests.size, 0);
+    assert.equal(record.data.currentShiftGas, "22");
+    const hintLoads = [record.onBizDateChange(selectDate(first)), record.onBizDateChange(selectDate(last))];
+    assert.equal(record.data.currentShiftGas, "");
+    hintRequests.get(last)(hints(30, 60));
+    hintRequests.get(first)(hints(1, 2));
+    await Promise.all(hintLoads);
+    assert.equal(record.data.currentShiftGas, "60");
+    assert.equal(record.data.energyRevision, "mid:2");
+
+    let completeWrite;
+    let writes = 0;
+    dataService.addOutputRecord = () => {
+      writes++;
+      return new Promise((resolve) => { completeWrite = resolve; });
+    };
+    record.onProductChange(selectDate("A"));
+    const event = { detail: { pluginId: "output", payload: { weightKg: 10, timeStr: "17:00" } } };
+    const save = record.onPluginSubmit(event);
+    await record.onPluginSubmit(event);
+    assert.equal(writes, 1);
+    completeWrite();
+    await save;
+    assert.equal(record.data.submitting, false);
+
+    Date.now = () => Date.parse("2026-12-08T02:30:00+08:00");
+    record._historyPinned = false;
+    await record.onShow();
+    assert.equal(record.data.bizDate, "2026-12-07");
+    assert.equal(record.data.shift, "night");
+    assert.equal(record.data.defaultTime, "02:30");
+    Date.now = () => Date.parse("2026-12-08T08:05:00+08:00");
+    await record.onPluginSubmit(event);
+    assert.equal(writes, 1);
+    assert.equal(record.data.bizDate, "2026-12-08");
+    assert.equal(record.data.shift, "day");
+    assert(toasts.includes("已切换到当前班次，请核对后保存"));
+    console.log("[PASS] 页面丢弃乱序响应，切炉切班不发请求，停炉型号清空，跨班刷新，双击只发一次写入");
+  } finally {
+    Object.assign(dataService, oldService);
+    Date.now = realNow;
+  }
+}
+
+function verifyEnergyDraft() {
+  let definition;
+  global.Component = (component) => { definition = component; };
+  require("../miniprogram/components/record-energy-form/index");
+  const messages = [];
+  const form = {
+    ...definition.methods,
+    data: structuredClone(definition.data),
+    properties: { disabled: false },
+    setData(patch) { Object.assign(this.data, patch); },
+    triggerEvent: (_, details) => messages.push(details.payload),
+  };
+  const observe = definition.observers["initialGas, initialRevision, scope"].bind(form);
+  observe("100", "day:1", "2026-12-07:day");
+  form.onGasInput(selectDate("150"));
+  observe("200", "day:2", "2026-12-07:day");
+  form.onSubmit();
+  assert.equal(messages[0].expectedEnergyRevision, "day:1");
+  assert.equal(messages[0].gasM3, 150);
+  observe("200", "mid:1", "2026-12-07:mid");
+  form.onSubmit();
+  assert.equal(messages[1].expectedEnergyRevision, "mid:1");
+  assert.equal(messages[1].gasM3, 200);
+  form.onModeChange(selectDate("meter"));
+  form.onMeterInput({ detail: { value: "3" }, currentTarget: { dataset: { field: "meterStart" } } });
+  form.onSubmit();
+  assert.equal(messages.length, 2, "计量表未填结束值时不能保存");
+  console.log("[PASS] 燃气草稿沿用开始编辑时的版本，相同数值的不同班次也能正确切换");
+}
+
+async function verifyRuntimeAndExport(app) {
+  const originalConsole = console.error;
+  const originalWx = { ...wx };
+  try {
+    let appDefinition;
+    global.App = (definition) => { appDefinition = definition; };
+    require("../miniprogram/app");
+    wx.getAccountInfoSync = () => ({ miniProgram: { envVersion: "release" } });
+    appDefinition.onLaunch.call(app);
+    assert.equal(dataService.getModeInfo().mode, "blocked");
+    assert.throws(() => dataService.getMasterData(), /缺少云开发环境/);
+    assert.throws(() => dataService.resetLocalDemoData(), /缺少云开发环境/);
+    wx.getAccountInfoSync = () => ({ miniProgram: { envVersion: "develop" } });
+    appDefinition.onLaunch.call(app);
+    assert.equal(dataService.getModeInfo().mode, "local");
+
+    app.globalData.mode = "cloud";
+    const requestIds = [];
+    console.error = () => {};
+    wx.cloud = {
+      async callFunction({ data }) {
+        requestIds.push(data.payload.clientRequestId);
+        if (requestIds.length === 1) throw new Error("simulated lost response");
+        return { result: { success: true, data: {} } };
+      },
+    };
+    const form = { furnaceCode: "F1", productCode: "A", weightKg: 5 };
+    await assert.rejects(() => dataService.addOutputRecord(form), /连接失败/);
+    await dataService.addOutputRecord(form);
+    await dataService.addOutputRecord(form);
+    assert.equal(requestIds[0], requestIds[1]);
+    assert.notEqual(requestIds[1], requestIds[2]);
+
+    const local = require("../miniprogram/core/storage/localAdapter");
+    const { exportAndShareCsv } = require("../miniprogram/utils/csvExport");
+    const report = await local.getDailyReport("2026-12-07");
+    const files = [];
+    const shares = [];
+    wx.env = { USER_DATA_PATH: "/demo" };
+    wx.getFileSystemManager = () => ({
+      writeFileSync: (filePath, content) => files.push({ filePath, content }),
+    });
+    wx.showActionSheet = ({ success }) => success({ tapIndex: 0 });
+    wx.shareFileMessage = ({ filePath, fileName, success }) => {
+      shares.push({ filePath, fileName });
+      success();
+    };
+    await exportAndShareCsv(report);
+    assert.equal(shares[0].fileName, "产量统计表_2026-12-07.csv");
+    assert.equal(files[0].filePath, shares[0].filePath);
+    assert(files[0].content.includes("日合计(kg)"));
+    assert.equal(requestIds.length, 3, "导出时不应调用云函数");
+    wx.showActionSheet = ({ success }) => success({ tapIndex: 1 });
+    wx.setClipboardData = ({ fail }) => fail({});
+    await assert.rejects(() => exportAndShareCsv(report), /无法复制 CSV/);
+    console.log("[PASS] 发布版禁止本地回退，弱网重试沿用请求编号，CSV 本地生成并反馈剪贴板失败");
+  } finally {
+    global.wx = originalWx;
+    console.error = originalConsole;
+    registry.configureForCloud(false);
+  }
+}
+
+async function verifyMiniProgramRuntime() {
+  const app = getApp();
+  await verifyPageConcurrency(app);
+  verifyEnergyDraft();
+  await verifyRuntimeAndExport(app);
+}
+
+module.exports = { verifyMiniProgramRuntime };

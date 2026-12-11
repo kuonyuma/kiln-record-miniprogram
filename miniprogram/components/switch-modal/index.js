@@ -6,6 +6,7 @@ Component({
     visible: { type: Boolean, value: false },
     furnace: { type: Object, value: {} },
     products: { type: Array, value: [] },
+    disabled: { type: Boolean, value: false },
   },
   data: {
     actionType: "switch",
@@ -41,6 +42,7 @@ Component({
       this.setData({ detail: e.detail.value });
     },
     onConfirm() {
+      if (this.properties.disabled) return;
       const { actionType, newProduct, detail } = this.data;
       if (actionType !== "stop" && !newProduct.trim()) {
         ui.toast("请选择或输入新产品型号");

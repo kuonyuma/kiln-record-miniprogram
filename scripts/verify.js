@@ -161,7 +161,7 @@ function verifyMiniProgramConfigsAndTemplates() {
 async function verifyDomainAndPluginBehavior() {
   const storageMap = new Map();
   let lastSwitchedUrl = "";
-  const appInstance = { globalData: { env: "", useCloud: true, pendingRecordIntent: null } };
+  const appInstance = { globalData: { env: "", mode: "local", pendingRecordIntent: null } };
 
   global.getApp = () => appInstance;
   global.wx = {
@@ -181,6 +181,8 @@ async function verifyDomainAndPluginBehavior() {
 
   // 1. 日期工具验证
   assert.strictEqual(composeBizDateTime("2026-12-05", "09:30"), "2026-12-05 09:30:00");
+  assert.strictEqual(composeBizDateTime("2026-12-31", "00:00"), "2027-01-01 00:00:00");
+  assert.strictEqual(composeBizDateTime("2026-12-05", "07:59"), "2026-12-06 07:59:00");
   const nightCheck = inferEast8BizDateAndShift(Date.parse("2026-12-05T03:00:00+08:00"));
   assert.deepStrictEqual(nightCheck, { bizDate: "2026-12-04", shift: "night" });
 
@@ -271,7 +273,15 @@ async function verifyDomainAndPluginBehavior() {
   verifySharedSync();
   verifyRequireBoundaries();
   verifyMiniProgramConfigsAndTemplates();
-  await verifyDomainAndPluginBehavior();
+  const actualNow = Date.now;
+  Date.now = () => Date.parse("2026-12-07T10:30:00+08:00");
+  try {
+    await verifyDomainAndPluginBehavior();
+    await require("./verify-cloud").verifyProductionService();
+    await require("./verify-ui").verifyMiniProgramRuntime();
+  } finally {
+    Date.now = actualNow;
+  }
   console.log("\nALL CHECKS PASSED.");
 })().catch((err) => {
   console.error("\n[FAIL]", err && err.stack ? err.stack : err);

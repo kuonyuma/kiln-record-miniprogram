@@ -8,7 +8,7 @@
     <view class="mtc-tag" wx:for="{{normalizedItems}}" wx:key="id">
       <text>{{item.label}}</text>
       <text
-        wx:if="{{removable}}"
+        wx:if="{{removable && editable && !disabled}}"
         class="mtc-remove"
         data-id="{{item.id}}"
         data-label="{{item.label}}"
@@ -17,13 +17,13 @@
     </view>
   </view>
 
-  <view class="mtc-add-row">
+  <view class="mtc-add-row" wx:if="{{editable}}">
     <input
       class="form-input mtc-input"
       placeholder="{{placeholder}}"
       value="{{inputValue}}"
       bindinput="onInput"
     />
-    <button class="btn btn-sm btn-primary mtc-add-btn" bindtap="onAdd">添加</button>
+    <button class="btn btn-sm btn-primary mtc-add-btn" disabled="{{disabled}}" bindtap="onAdd">添加</button>
   </view>
 </view>

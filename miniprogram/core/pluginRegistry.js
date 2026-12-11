@@ -9,6 +9,17 @@ class PluginRegistry {
     this.plugins = new Map();
     this.overrides = {};
     this.loaded = false;
+    this.cloud = false;
+  }
+
+  configureForCloud(isCloud) {
+    this.cloud = isCloud;
+    this.loaded = isCloud;
+    this.overrides = {};
+  }
+
+  applyCloudOverrides(overrides) {
+    if (this.cloud && overrides) this.overrides = { ...overrides };
   }
 
   _ensureOverridesLoaded() {
@@ -72,7 +83,7 @@ class PluginRegistry {
   setEnabled(id, enabled) {
     this._ensureOverridesLoaded();
     const plugin = this.plugins.get(id);
-    if (!plugin || plugin.required) return false;
+    if (this.cloud || !plugin || plugin.required) return false;
     this.overrides[id] = Boolean(enabled);
     this._saveOverrides();
     return true;

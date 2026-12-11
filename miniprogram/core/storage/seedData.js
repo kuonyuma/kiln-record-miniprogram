@@ -1,5 +1,5 @@
 const { DEFAULT_FURNACES, DEFAULT_PRODUCTS, DEFAULT_STAFF } = require("../../shared/constants");
-const { shiftDate } = require("../../shared/date");
+const { shiftDate, composeBizDateTime, pad2 } = require("../../shared/date");
 
 /**
  * 基于《产量统计表11.28》与《5号炉温度巡检表》生成的初始演示数据，
@@ -39,7 +39,7 @@ function createSeedDatabase(bizDate) {
     { _id: "run_f3_1002", furnaceCode: "F3", productCode: "H-1002", startDate: bizDate, startTime: `${bizDate} 18:20:00`, endDate: "", endTime: "", status: "active", initialWeightKg: 0 },
     { _id: "run_f4_2466", furnaceCode: "F4", productCode: "H-2466", startDate: dMinus2, startTime: `${dMinus2} 08:00:00`, endDate: bizDate, endTime: `${bizDate} 11:30:00`, status: "finished", initialWeightKg: 12655 },
     { _id: "run_f4_301", furnaceCode: "F4", productCode: "H-301", startDate: bizDate, startTime: `${bizDate} 12:00:00`, endDate: bizDate, endTime: `${bizDate} 22:00:00`, status: "finished", initialWeightKg: 0 },
-    { _id: "run_f4_310", furnaceCode: "F4", productCode: "H-310", startDate: bizDate, startTime: `${bizDate} 01:20:00`, endDate: "", endTime: "", status: "active", initialWeightKg: 0 },
+    { _id: "run_f4_310", furnaceCode: "F4", productCode: "H-310", startDate: bizDate, startTime: composeBizDateTime(bizDate, "01:20"), endDate: "", endTime: "", status: "active", initialWeightKg: 0 },
   ];
 
   let outSeq = 1;
@@ -53,12 +53,12 @@ function createSeedDatabase(bizDate) {
     runId,
     productCode,
     weightKg,
-    recordedAt: `${bizDate} ${timeStr}`,
+    recordedAt: composeBizDateTime(bizDate, timeStr),
     note: "",
   });
 
   const outputs = [
-    ...[744, 796, 781, 776, 793].map((w, i) => makeOut("F1", "1号炉", "day", "阳长发", "run_f1_nh", "奶黄", w, `0${9 + i}:15:00`)),
+    ...[744, 796, 781, 776, 793].map((w, i) => makeOut("F1", "1号炉", "day", "阳长发", "run_f1_nh", "奶黄", w, `${pad2(9 + i)}:15:00`)),
     ...[724, 707, 746, 719, 734, 726].map((w, i) => makeOut("F1", "1号炉", "mid", "樊朝武", "run_f1_nh", "奶黄", w, `${17 + i}:10:00`)),
     ...[779, 761, 739, 813, 744, 791, 379].map((w, i) => makeOut("F1", "1号炉", "night", "刘福成", "run_f1_nh", "奶黄", w, `23:5${i}:00`)),
 

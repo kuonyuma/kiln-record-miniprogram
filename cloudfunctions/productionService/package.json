@@ -4,6 +4,6 @@
   "description": "窑炉生产、温控、工艺事件与能耗云开发服务",
   "main": "index.js",
   "dependencies": {
-    "wx-server-sdk": "~2.4.0"
+    "wx-server-sdk": "3.0.4"
   }
 }

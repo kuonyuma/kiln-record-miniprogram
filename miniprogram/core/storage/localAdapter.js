@@ -1,7 +1,9 @@
 const { COLLECTIONS } = require("../../shared/constants");
-const { inferBizDateAndShift, formatDateTime } = require("../../shared/date");
-const { buildDailyReport, generateDailyCsv, generateTempCsv } = require("../../shared/reportCalc");
+const { inferEast8BizDateAndShift, nowEast8Str, todayEast8BizDate } = require("../../shared/date");
+const { buildDailyReport, buildRecordHints, buildReportCsv, displayRecord } = require("../../shared/reportCalc");
+const { findRunAt, selectEnergyRecord, uniqueBy } = require("../../shared/recordData");
 const {
+  BusinessError,
   buildSwitchPlan,
   prepareOutputCreation,
   prepareTempCreation,
@@ -9,10 +11,12 @@ const {
   prepareEnergyUpsert,
   validateDeleteTarget,
   prepareMasterMutation,
+  verifyEnergyRevision,
 } = require("../../shared/domainRules");
 const { createSeedDatabase } = require("./seedData");
 
 const STORAGE_KEY = "kiln_tracker_local_db_v1";
+const DEMO_ACTOR = { role: "admin", canManage: true, canWrite: true };
 
 const COLLECTION_KEY_MAP = {
   [COLLECTIONS.OUTPUTS]: "outputs",
@@ -24,7 +28,7 @@ const COLLECTION_KEY_MAP = {
 function loadDb() {
   let db = wx.getStorageSync(STORAGE_KEY);
   if (!db || !Array.isArray(db.furnaces)) {
-    db = createSeedDatabase(inferBizDateAndShift().bizDate);
+    db = createSeedDatabase(todayEast8BizDate());
     wx.setStorageSync(STORAGE_KEY, db);
   }
   return db;
@@ -39,15 +43,28 @@ function genId(prefix) {
 }
 
 function createLocalContext() {
-  const now = new Date();
-  const { bizDate, shift } = inferBizDateAndShift(now);
+  const nowMs = Date.now();
+  const { bizDate, shift } = inferEast8BizDateAndShift(nowMs);
   return {
     bizDate,
     shift,
-    nowStr: formatDateTime(now),
-    nowMs: now.getTime(),
+    nowStr: nowEast8Str(nowMs),
+    nowMs,
     operatorOpenId: "",
   };
+}
+
+function mutate(action, payload, apply) {
+  const db = loadDb();
+  const key = payload.clientRequestId && `${action}:${payload.clientRequestId}`;
+  if (key && db.requestResults?.[key]) return db.requestResults[key];
+  const result = apply(db, createLocalContext());
+  if (key) {
+    db.requestResults = db.requestResults || {};
+    db.requestResults[key] = result;
+  }
+  saveDb(db);
+  return result;
 }
 
 function applySwitchInMemory(db, payload = {}, ctx = createLocalContext()) {
@@ -71,6 +88,20 @@ function applySwitchInMemory(db, payload = {}, ctx = createLocalContext()) {
   return plan.buildResult(runId);
 }
 
+function addFurnaceRecord(db, ctx, prepare, payload, list, field, idPrefix) {
+  const furnace = db.furnaces.find((f) => f.code === payload.furnaceCode);
+  const doc = { _id: genId(idPrefix), ...prepare(furnace, payload, ctx) };
+  if (!doc.runId) {
+    const run = findRunAt(db.runs, furnace, doc.bizDate, doc[field], doc.productCode);
+    if (run) {
+      doc.runId = run._id;
+      doc.productCode = run.productCode;
+    }
+  }
+  db[list].push(doc);
+  return doc;
+}
+
 /**
  * 本地演示存储驱动（与云函数共享全部业务规则与软删除语义）
  */
@@ -78,7 +109,7 @@ module.exports = {
   name: "local",
 
   resetDemoData() {
-    const db = createSeedDatabase(inferBizDateAndShift().bizDate);
+    const db = createSeedDatabase(todayEast8BizDate());
     saveDb(db);
     return db;
   },
@@ -87,22 +118,29 @@ module.exports = {
     throw new Error("请先在 miniprogram/app.js 填入云开发环境 ID（env）");
   },
 
+  async getAccess() {
+    return DEMO_ACTOR;
+  },
+
   async getMasterData() {
     const db = loadDb();
     return {
-      furnaces: [...db.furnaces].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
-      products: [...db.products]
+      furnaces: uniqueBy(db.furnaces, "code").sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
+      products: uniqueBy(db.products, "code")
         .filter((p) => p.active !== false)
         .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
-      staff: db.staff.filter((s) => s.active !== false),
+      staff: uniqueBy(db.staff, "name").filter((s) => s.active !== false),
     };
   },
 
-  async getDailyReport(bizDate) {
+  async getDailyReport(bizDate, dashboard = false) {
     const db = loadDb();
-    const targetDate = bizDate || inferBizDateAndShift().bizDate;
+    const currentBizDate = todayEast8BizDate();
+    const targetDate = bizDate || currentBizDate;
     const report = buildDailyReport({
       bizDate: targetDate,
+      currentBizDate,
+      actor: DEMO_ACTOR,
       furnaces: db.furnaces,
       outputs: db.outputs.filter((r) => r.bizDate === targetDate),
       temperatures: db.temperatures.filter((t) => t.bizDate === targetDate),
@@ -112,136 +150,121 @@ module.exports = {
       runOutputs: db.outputs,
     });
 
-    report.furnaceReports = report.furnaceReports.map((fr) => {
-      if (fr.latestTemp) return fr;
-      const history = db.temperatures
-        .filter((t) => t.furnaceCode === fr.furnaceCode)
-        .sort((a, b) => (b.measuredAt || "").localeCompare(a.measuredAt || ""));
-      return { ...fr, latestTemp: history[0] || null };
-    });
+    if (dashboard) {
+      const history = db.temperatures.filter((row) => !row.deleted && row.bizDate < targetDate)
+        .map((row) => displayRecord(row, "measuredAt", DEMO_ACTOR))
+        .sort((a, b) => b.measuredAt.localeCompare(a.measuredAt));
+      for (const row of report.furnaceReports) {
+        if (!row.latestTemp) row.latestTemp = history.find((t) => t.furnaceCode === row.furnaceCode) || null;
+      }
+    }
 
     return report;
   },
 
-  async addOutputRecord(payload = {}) {
+  async getDashboard(bizDate) {
+    const report = await this.getDailyReport(bizDate, true);
+    const { products } = await this.getMasterData();
+    return { report, products, canWrite: true };
+  },
+
+  async getRecordHints(bizDate) {
     const db = loadDb();
-    const ctx = createLocalContext();
-    const furnace = db.furnaces.find((f) => f.code === payload.furnaceCode);
-    const plan = prepareOutputCreation(furnace, payload, ctx);
+    const target = bizDate || todayEast8BizDate();
+    return buildRecordHints({
+      outputs: db.outputs.filter((row) => row.bizDate === target),
+      energies: db.energies.filter((row) => row.bizDate === target),
+      actor: DEMO_ACTOR,
+    });
+  },
 
-    let runId = plan.initialRunId;
-    if (plan.needsAutoSwitch) {
-      const sw = applySwitchInMemory(db, plan.autoSwitchPayload, ctx);
-      runId = sw.runId;
-    }
+  async getRecordContext(bizDate) {
+    const [master, hints] = await Promise.all([this.getMasterData(), this.getRecordHints(bizDate)]);
+    return { ...master, hints, canWrite: true };
+  },
 
-    const doc = { _id: genId("out"), ...plan.buildDoc(runId) };
-    db.outputs.push(doc);
-    saveDb(db);
-    return doc;
+  async addOutputRecord(payload = {}) {
+    return mutate("addOutputRecord", payload, (db, ctx) => {
+      const furnace = db.furnaces.find((f) => f.code === payload.furnaceCode);
+      const plan = prepareOutputCreation(furnace, payload, ctx);
+      let runId = plan.initialRunId;
+      if (plan.backfill) {
+        const run = findRunAt(db.runs, furnace, plan.bizDate, plan.recordedAt, plan.productCode);
+        runId = run ? run._id : "";
+      } else if (plan.needsAutoSwitch) {
+        runId = applySwitchInMemory(db, plan.autoSwitchPayload, ctx).runId;
+      }
+      const doc = { _id: genId("out"), ...plan.buildDoc(runId) };
+      db.outputs.push(doc);
+      return doc;
+    });
   },
 
   async addTempRecord(payload = {}) {
-    const db = loadDb();
-    const furnace = db.furnaces.find((f) => f.code === payload.furnaceCode);
-    const doc = { _id: genId("tmp"), ...prepareTempCreation(furnace, payload, createLocalContext()) };
-    db.temperatures.push(doc);
-    saveDb(db);
-    return doc;
+    return mutate("addTempRecord", payload, (db, ctx) =>
+      addFurnaceRecord(db, ctx, prepareTempCreation, payload, "temperatures", "measuredAt", "tmp"));
   },
 
   async addProcessEvent(payload = {}) {
-    const db = loadDb();
-    const furnace = db.furnaces.find((f) => f.code === payload.furnaceCode);
-    const doc = { _id: genId("evt"), ...prepareEventCreation(furnace, payload, createLocalContext()) };
-    db.events.push(doc);
-    saveDb(db);
-    return doc;
+    return mutate("addProcessEvent", payload, (db, ctx) =>
+      addFurnaceRecord(db, ctx, prepareEventCreation, payload, "events", "eventTime", "evt"));
   },
 
   async switchFurnaceState(payload = {}) {
-    const db = loadDb();
-    const res = applySwitchInMemory(db, payload, createLocalContext());
-    saveDb(db);
-    return res;
+    return mutate("switchFurnaceState", payload, (db, ctx) => applySwitchInMemory(db, payload, ctx));
   },
 
   async saveEnergyRecord(payload = {}) {
-    const db = loadDb();
-    const ctx = createLocalContext();
-    const { bizDate, shift, data } = prepareEnergyUpsert(payload, ctx);
-    const idx = db.energies.findIndex((e) => e.bizDate === bizDate && e.shift === shift);
-
-    if (idx >= 0) {
-      db.energies[idx] = { ...db.energies[idx], ...data };
-      saveDb(db);
-      return db.energies[idx];
-    }
-
-    const doc = { _id: genId("eng"), ...data, createdAt: ctx.nowStr };
-    db.energies.push(doc);
-    saveDb(db);
-    return doc;
+    return mutate("saveEnergyRecord", payload, (db, ctx) => {
+      const { bizDate, shift, data } = prepareEnergyUpsert(payload, ctx);
+      const existing = selectEnergyRecord(db.energies.filter((row) => row.bizDate === bizDate && row.shift === shift));
+      verifyEnergyRevision(existing, payload.expectedEnergyRevision);
+      const patch = { ...data, deleted: false, revision: (existing?.revision || 0) + 1 };
+      if (existing) return Object.assign(existing, patch);
+      const doc = { _id: `${bizDate}_${shift}`, ...patch, createdAt: ctx.nowStr };
+      db.energies.push(doc);
+      return doc;
+    });
   },
 
-  async deleteRecord(collection, id) {
+  async deleteRecord(collection, id, clientRequestId) {
     validateDeleteTarget(collection, id);
-    const db = loadDb();
-    const key = COLLECTION_KEY_MAP[collection];
-    db[key] = db[key].filter((item) => item._id !== id);
-    saveDb(db);
-    return { deleted: true, id };
+    return mutate("deleteRecord", { clientRequestId }, (db, ctx) => {
+      const row = db[COLLECTION_KEY_MAP[collection]].find((item) => item._id === id);
+      if (!row) throw new BusinessError("未找到该记录");
+      if (!row.deleted) Object.assign(row, { deleted: true, deletedAt: ctx.nowStr, revision: (row.revision || 0) + 1 });
+      return { deleted: true, id };
+    });
   },
 
   async manageMasterData(payload = {}) {
-    const db = loadDb();
-    const ctx = createLocalContext();
     const tableMap = {
       product: { key: "products", prefix: "prod" },
       staff: { key: "staff", prefix: "staff" },
       furnace: { key: "furnaces", prefix: "f" },
     };
-    const target = tableMap[payload.entity];
-    if (!target) throw new Error("不支持的配置操作");
-
-    const plan = prepareMasterMutation(payload, {
-      nowStr: ctx.nowStr,
-      existingProducts: db.products,
-      productCount: db.products.length,
-      furnaceCount: db.furnaces.length,
+    return mutate("manageMasterData", payload, (db, ctx) => {
+      const target = tableMap[payload.entity];
+      if (!target) throw new BusinessError("不支持的配置操作");
+      const plan = prepareMasterMutation(payload, {
+        nowStr: ctx.nowStr,
+        existingProducts: uniqueBy(db.products, "code"),
+        existingStaff: uniqueBy(db.staff, "name"),
+        existingFurnaces: db.furnaces,
+      });
+      const list = db[target.key];
+      if (plan.kind === "reactivate" || plan.kind === "softRemove") {
+        const hit = list.find((it) => it._id === plan.targetId);
+        if (hit) Object.assign(hit, plan.patch);
+        return plan.result;
+      }
+      const _id = genId(target.prefix);
+      list.push({ _id, ...plan.doc });
+      return plan.buildResult(_id);
     });
-
-    const list = db[target.key];
-    if (plan.kind === "reactivate" || plan.kind === "softRemove") {
-      const hit = list.find((it) => it._id === plan.targetId);
-      if (hit) Object.assign(hit, plan.patch);
-      saveDb(db);
-      return plan.result;
-    }
-
-    const _id = genId(target.prefix);
-    list.push({ _id, ...plan.doc });
-    saveDb(db);
-    return plan.buildResult(_id);
   },
 
   async exportDailyCsv(bizDate, exportType = "daily") {
-    const targetDate = bizDate || inferBizDateAndShift().bizDate;
-    const report = await this.getDailyReport(targetDate);
-    if (exportType === "temperature") {
-      const map = Object.fromEntries(
-        report.furnaceReports.map((f) => [f.furnaceCode, f.furnaceName])
-      );
-      return {
-        fileName: `炉温巡检记录_${targetDate}.csv`,
-        csvContent: generateTempCsv(targetDate, report.temperatures, map),
-        fileID: "",
-      };
-    }
-    return {
-      fileName: `产量统计表_${targetDate}.csv`,
-      csvContent: generateDailyCsv(report),
-      fileID: "",
-    };
+    return buildReportCsv(await this.getDailyReport(bizDate), exportType);
   },
 };

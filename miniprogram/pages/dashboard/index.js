@@ -1,13 +1,18 @@
 const dataService = require("../../core/dataService");
 const { navigateToRecord } = require("../../core/navigationIntent");
 const { registry } = require("../../plugins/index");
-const { inferBizDateAndShift } = require("../../shared/date");
+const { todayEast8BizDate } = require("../../shared/date");
 const { buildDailyActivities } = require("../../utils/activityFeed");
 const ui = require("../../utils/ui");
 
 Page({
   data: {
     bizDate: "",
+    ready: false,
+    canWrite: false,
+    canSwitch: false,
+    submitting: false,
+    loadError: "",
     modeInfo: { mode: "local", label: "" },
     showEnergyKpi: true,
     quickActions: [],
@@ -29,39 +34,41 @@ Page({
   },
 
   onLoad() {
-    this.setData({ bizDate: inferBizDateAndShift().bizDate });
+    this.setData({ bizDate: todayEast8BizDate() });
   },
 
   onShow() {
-    this.loadData();
+    if (!this._datePinned) this.setData({ bizDate: todayEast8BizDate() });
+    return this.loadData();
   },
 
   onPullDownRefresh() {
-    this.loadData().finally(() => wx.stopPullDownRefresh());
+    this.onShow().finally(() => wx.stopPullDownRefresh());
   },
 
   async loadData() {
-    const enabledPlugins = registry.listEnabled();
-    this.setData({
-      modeInfo: dataService.getModeInfo(),
-      showEnergyKpi: registry.isEnabled("energy"),
-      quickActions: registry.listFurnaceQuickActions(),
-      feedAction: registry.getPrimaryFeedAction(),
-      activityCategories: registry.listActivityCategories(),
-    });
+    const seq = this._loadSeq = (this._loadSeq || 0) + 1;
+    const bizDate = this.data.bizDate;
+    this.setData({ modeInfo: dataService.getModeInfo(), ready: false, loadError: "" });
 
     try {
-      const [report, master] = await Promise.all([
-        dataService.getDailyReport(this.data.bizDate),
-        dataService.getMasterData(),
-      ]);
+      const { report, products, canWrite, pluginOverrides } = await dataService.getDashboard(bizDate);
+      if (seq !== this._loadSeq || bizDate !== this.data.bizDate) return;
+      registry.applyCloudOverrides(pluginOverrides);
 
       const furnaceReports = report.furnaceReports || [];
-      const activities = buildDailyActivities(report, enabledPlugins);
+      const activities = buildDailyActivities(report, registry.listEnabled());
 
       this.setData({
+        ready: true,
+        canWrite,
+        canSwitch: canWrite && bizDate === todayEast8BizDate(),
+        showEnergyKpi: registry.isEnabled("energy"),
+        quickActions: canWrite ? registry.listFurnaceQuickActions() : [],
+        feedAction: canWrite ? registry.getPrimaryFeedAction() : null,
+        activityCategories: registry.listActivityCategories(),
         runningCount: furnaceReports.filter((f) => f.status === "running").length,
-        products: master.products || [],
+        products: products || [],
         activities,
         report: {
           grandTotalWeightKg: report.grandTotalWeightKg || 0,
@@ -71,12 +78,18 @@ Page({
         },
       });
     } catch (err) {
-      ui.toast(err.message || "加载数据失败");
+      if (seq === this._loadSeq && bizDate === this.data.bizDate) {
+        this.setData({ loadError: err.message || "加载数据失败" });
+      }
     }
   },
 
   onDateChange(e) {
-    this.setData({ bizDate: e.detail.value }, () => this.loadData());
+    if (this._submitting) return;
+    this._datePinned = e.detail.value !== todayEast8BizDate();
+    this.syncOverlayState(false, false);
+    this.setData({ bizDate: e.detail.value });
+    return this.loadData();
   },
 
   goSettings() {
@@ -84,11 +97,13 @@ Page({
   },
 
   onQuickRecord(e) {
+    if (!this.data.ready || !this.data.canWrite) return;
     const { furnaceCode, pluginId } = e.detail;
     navigateToRecord({ pluginId, furnaceCode, bizDate: this.data.bizDate });
   },
 
   onQuickFeedAction() {
+    if (!this.data.ready || !this.data.canWrite) return;
     const action = this.data.feedAction;
     if (!action) return;
     this.syncOverlayState(this.data.switchVisible, false);
@@ -113,32 +128,43 @@ Page({
   },
 
   onOpenSwitch(e) {
+    if (this._submitting || !this.data.ready || !this.data.canSwitch) return;
+    if (this.data.bizDate !== todayEast8BizDate()) {
+      this.onShow();
+      ui.toast("已进入新生产日，请核对炉况");
+      return;
+    }
     this.setData({ switchTarget: e.detail.furnace || {} });
     this.syncOverlayState(true, this.data.drawerVisible);
   },
 
   onCloseSwitch() {
+    if (this._submitting) return;
     this.syncOverlayState(false, this.data.drawerVisible);
   },
 
   async onConfirmSwitch(e) {
+    if (!this.data.ready || !this.data.canSwitch || !this.data.switchVisible) return;
     const { furnaceCode, actionType, newProduct, detail } = e.detail;
-    try {
-      await ui.withLoading("正在更新...", () =>
-        dataService.switchFurnaceState({
-          furnaceCode,
-          actionType,
-          newProduct,
-          detail,
-          bizDate: this.data.bizDate,
-          shift: inferBizDateAndShift().shift,
-        })
-      );
-      ui.success(actionType === "stop" ? "已停炉" : "状态已切换");
-      this.syncOverlayState(false, this.data.drawerVisible);
-      this.loadData();
-    } catch (err) {
-      ui.toast(err.message || "操作失败");
-    }
+    return ui.withSubmission(this, async () => {
+      try {
+        await ui.withLoading("正在更新...", () =>
+          dataService.switchFurnaceState({
+            furnaceCode, actionType, newProduct, detail,
+            bizDate: this.data.bizDate,
+            expectedStateVersion: this.data.switchTarget.stateVersion || 0,
+          })
+        );
+        ui.success(actionType === "stop" ? "已停炉" : "状态已切换");
+        this.syncOverlayState(false, this.data.drawerVisible);
+        await this.loadData();
+      } catch (err) {
+        if (err.code === "STALE_FURNACE") {
+          this.syncOverlayState(false, this.data.drawerVisible);
+          await this.loadData();
+        }
+        ui.toast(err.message || "操作失败");
+      }
+    });
   },
 });

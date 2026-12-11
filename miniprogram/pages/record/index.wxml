@@ -1,11 +1,12 @@
 <view class="page-container">
+  <view class="empty-state" wx:if="{{accessMessage}}">{{accessMessage}}</view>
   <seg-tabs tabs="{{pluginTabs}}" active-id="{{activePluginId}}" bind:change="onPluginTabChange" />
 
   <view class="card">
     <view class="form-row">
       <view class="form-col">
         <text class="form-label">归属生产日</text>
-        <picker mode="date" value="{{bizDate}}" bindchange="onBizDateChange">
+        <picker mode="date" value="{{bizDate}}" disabled="{{submitting}}" bindchange="onBizDateChange">
           <view class="picker-box">
             <text class="num">{{bizDate}}</text>
             <text class="muted">▾</text>
@@ -60,7 +61,7 @@
       />
       <input
         class="form-input prod-input"
-        placeholder="或手动输入新型号（切换型号将自动记录转料）"
+        placeholder="或手动输入产品型号"
         value="{{productCode}}"
         bindinput="onProductInput"
       />
@@ -69,7 +70,9 @@
 
   <record-output-form
     wx:if="{{activePluginId === 'output'}}"
-    biz-date="{{bizDate}}"
+    default-time="{{defaultTime}}"
+    time-reset-token="{{timeResetToken}}"
+    disabled="{{submitting || !canWrite || !hintsReady}}"
     furnace-name="{{selectedFurnaceName}}"
     recent-list="{{recentOutputs}}"
     recent-sum="{{recentOutputSum}}"
@@ -79,19 +82,26 @@
   />
   <record-temp-form
     wx:if="{{activePluginId === 'temp'}}"
-    biz-date="{{bizDate}}"
+    default-time="{{defaultTempTime}}"
+    time-reset-token="{{timeResetToken}}"
+    disabled="{{submitting || !canWrite || !hintsReady}}"
     reset-token="{{formResetToken}}"
     bind:submit="onPluginSubmit"
   />
   <record-event-form
     wx:if="{{activePluginId === 'event'}}"
-    biz-date="{{bizDate}}"
+    default-time="{{defaultTime}}"
+    time-reset-token="{{timeResetToken}}"
+    disabled="{{submitting || !canWrite || !hintsReady}}"
     reset-token="{{formResetToken}}"
     bind:submit="onPluginSubmit"
   />
   <record-energy-form
     wx:if="{{activePluginId === 'energy'}}"
     initial-gas="{{currentShiftGas}}"
+    initial-revision="{{energyRevision || ''}}"
+    scope="{{bizDate + ':' + shift}}"
+    disabled="{{submitting || !canWrite || !hintsReady}}"
     reset-token="{{formResetToken}}"
     bind:submit="onPluginSubmit"
   />

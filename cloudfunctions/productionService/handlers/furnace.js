@@ -1,39 +1,59 @@
 const { COLLECTIONS } = require("../shared/constants");
-const { buildSwitchPlan } = require("../shared/domainRules");
-const { db, findOne, createServerContext } = require("../lib/db");
+const { BusinessError, buildSwitchPlan, readBizDate } = require("../shared/domainRules");
+const { normalizeBizDateTime } = require("../shared/date");
+const { findOne, readDoc } = require("../lib/db");
+const { runMutation } = require("../lib/mutation");
 
-async function switchFurnaceState(payload = {}, openid = "") {
-  const furnace = payload.furnaceCode
-    ? await findOne(COLLECTIONS.FURNACES, { code: payload.furnaceCode })
-    : null;
-  const plan = buildSwitchPlan(furnace, payload, createServerContext(openid));
+async function findFurnace(code) {
+  if (typeof code !== "string" || !code) throw new BusinessError("请选择窑炉");
+  const furnace = await findOne(COLLECTIONS.FURNACES, { code });
+  if (!furnace) throw new BusinessError("未找到对应窑炉");
+  return furnace;
+}
 
+async function readCurrentRun(transaction, furnace) {
+  const run = await readDoc(transaction, COLLECTIONS.RUNS, furnace.currentRunId);
+  if (!run || run.status !== "active" || run.furnaceCode !== furnace.code) {
+    throw new BusinessError("当前批次与炉况不一致，请联系管理员核对", "INCONSISTENT_RUN");
+  }
+  return run;
+}
+
+async function applySwitch(transaction, furnace, payload, ctx) {
+  const plan = buildSwitchPlan(furnace, payload, ctx);
   if (plan.finishRunPatch) {
-    try {
-      await db.collection(COLLECTIONS.RUNS).doc(plan.finishRunPatch.runId).update({
-        data: plan.finishRunPatch.patch,
-      });
-    } catch (_) {
-      // 旧批次记录不存在时忽略
+    const run = await readCurrentRun(transaction, furnace);
+    const { patch } = plan.finishRunPatch;
+    if (run.startDate > patch.endDate || normalizeBizDateTime(run.startDate, run.startTime) > patch.endTime) {
+      throw new BusinessError("切换时间早于当前批次开始时间", "STALE_FURNACE");
     }
+    await transaction.collection(COLLECTIONS.RUNS).doc(run._id).update({ data: patch });
   }
 
-  let runId = "";
-  if (plan.newRunDoc) {
-    const runRes = await db.collection(COLLECTIONS.RUNS).add({ data: plan.newRunDoc });
-    runId = runRes._id;
-  }
+  const runId = plan.newRunDoc
+    ? (await transaction.collection(COLLECTIONS.RUNS).add({ data: plan.newRunDoc }))._id
+    : "";
 
-  await db.collection(COLLECTIONS.FURNACES).doc(furnace._id).update({
+  await transaction.collection(COLLECTIONS.FURNACES).doc(furnace._id).update({
     data: plan.buildFurnacePatch(runId),
   });
-  await db.collection(COLLECTIONS.EVENTS).add({
-    data: plan.buildEventDoc(runId),
-  });
-
+  await transaction.collection(COLLECTIONS.EVENTS).add({ data: plan.buildEventDoc(runId) });
   return plan.buildResult(runId);
 }
 
-module.exports = {
-  switchFurnaceState,
-};
+async function switchFurnaceState(payload, actor) {
+  const initial = await findFurnace(payload.furnaceCode);
+  return runMutation("switchFurnaceState", payload, actor, async (transaction, ctx) => {
+    const furnace = await readDoc(transaction, COLLECTIONS.FURNACES, initial._id);
+    return applySwitch(transaction, furnace, {
+      furnaceCode: payload.furnaceCode,
+      actionType: payload.actionType,
+      newProduct: payload.newProduct,
+      detail: payload.detail,
+      bizDate: readBizDate(payload.bizDate, ctx.bizDate),
+      expectedStateVersion: payload.expectedStateVersion ?? (initial.stateVersion || 0),
+    }, ctx);
+  });
+}
+
+module.exports = { applySwitch, findFurnace, readCurrentRun, switchFurnaceState };

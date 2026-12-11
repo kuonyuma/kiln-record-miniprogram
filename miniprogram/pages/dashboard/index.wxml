@@ -5,21 +5,23 @@
       <view class="pill-dot {{modeInfo.mode === 'cloud' ? 'pill-dot--cloud' : 'pill-dot--local'}}"></view>
       <text>{{modeInfo.label}}</text>
     </view>
-    <text class="muted">{{modeInfo.mode === 'cloud' ? '已连接' : '去配置 ›'}}</text>
+    <text class="muted">去配置 ›</text>
   </view>
 
   <date-switcher value="{{bizDate}}" bind:change="onDateChange" />
+  <view class="empty-state" wx:if="{{!ready}}">{{loadError || '正在加载'}}</view>
 
   <activity-summary-card
+    wx:if="{{ready}}"
     activities="{{activities}}"
-    show-add-action="{{Boolean(feedAction)}}"
+    show-add-action="{{!!feedAction}}"
     add-action-text="{{feedAction ? feedAction.label : ''}}"
     max-visible="{{3}}"
     bind:open="onOpenActivityDrawer"
     bind:add="onQuickFeedAction"
   />
 
-  <view class="card kpi-card">
+  <view class="card kpi-card" wx:if="{{ready}}">
     <view class="kpi-main">
       <view class="kpi-block">
         <text class="kpi-label">全厂日总产量 (kg)</text>
@@ -39,34 +41,37 @@
     </view>
   </view>
 
-  <view class="section-header">
+  <view class="section-header" wx:if="{{ready}}">
     <text class="section-title">窑炉产线（在产 {{runningCount}} / {{report.furnaceReports.length}}）</text>
   </view>
 
   <furnace-card
+    wx:if="{{ready}}"
     wx:for="{{report.furnaceReports}}"
     wx:key="furnaceCode"
     furnace="{{item}}"
     quick-actions="{{quickActions}}"
+    can-switch="{{canSwitch && !submitting}}"
     bind:record="onQuickRecord"
     bind:switch="onOpenSwitch"
   />
 
   <activity-drawer
-    visible="{{drawerVisible}}"
+    visible="{{ready && drawerVisible}}"
     activities="{{activities}}"
     category-options="{{activityCategories}}"
     furnaces="{{report.furnaceReports}}"
-    show-add-action="{{Boolean(feedAction)}}"
+    show-add-action="{{!!feedAction}}"
     add-action-text="{{feedAction ? feedAction.label : ''}}"
     bind:close="onCloseActivityDrawer"
     bind:add="onQuickFeedAction"
   />
 
   <switch-modal
-    visible="{{switchVisible}}"
+    visible="{{ready && switchVisible}}"
     furnace="{{switchTarget}}"
     products="{{products}}"
+    disabled="{{submitting}}"
     bind:close="onCloseSwitch"
     bind:confirm="onConfirmSwitch"
   />

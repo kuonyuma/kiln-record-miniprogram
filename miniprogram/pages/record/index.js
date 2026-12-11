@@ -2,8 +2,10 @@ const dataService = require("../../core/dataService");
 const { consumeRecordIntent } = require("../../core/navigationIntent");
 const { registry } = require("../../plugins/index");
 const { SHIFTS } = require("../../shared/constants");
-const { inferBizDateAndShift } = require("../../shared/date");
+const { inferEast8BizDateAndShift, nowEast8Str } = require("../../shared/date");
 const ui = require("../../utils/ui");
+
+const EMPTY_HINTS = { recentOutputs: [], recentOutputSum: 0, currentShiftGas: "", energyRevision: null };
 
 Page({
   data: {
@@ -11,6 +13,13 @@ Page({
     activePluginId: "output",
     activePlugin: {},
     formResetToken: 0,
+    timeResetToken: 0,
+    defaultTime: "",
+    defaultTempTime: "",
+    hintsReady: false,
+    canWrite: false,
+    submitting: false,
+    accessMessage: "",
 
     bizDate: "",
     shift: "day",
@@ -26,32 +35,74 @@ Page({
     currentFurnaceProduct: "",
     productCode: "",
 
-    recentOutputs: [],
-    recentOutputSum: 0,
-    currentShiftGas: "",
+    ...EMPTY_HINTS,
   },
 
   onLoad() {
-    const { bizDate, shift } = inferBizDateAndShift();
-    const meta = SHIFTS.find((s) => s.code === shift) || SHIFTS[0];
-    this.setData({ bizDate, shift, leaderName: meta.defaultLeader });
+    this.syncClock();
   },
 
   async onShow() {
+    this.syncClock();
     this.syncPlugins();
     const intent = consumeRecordIntent();
     if (intent) {
       const patch = {};
-      if (intent.bizDate) patch.bizDate = intent.bizDate;
+      if (intent.bizDate) {
+        const returningToToday = this._historyPinned && intent.bizDate === this._clock.bizDate;
+        this._historyPinned = intent.bizDate !== this._clock.bizDate;
+        patch.bizDate = intent.bizDate;
+        if (returningToToday) {
+          patch.shift = this._clock.shift;
+          patch.leaderName = this.leaderForShift(patch.shift);
+        }
+      }
       if (intent.furnaceCode) patch.furnaceCode = intent.furnaceCode;
       const targetPluginId = intent.pluginId || intent.tab;
       if (targetPluginId && registry.isEnabled(targetPluginId)) {
         patch.activePluginId = targetPluginId;
         patch.activePlugin = registry.get(targetPluginId);
       }
-      this.setData(patch);
+      this._productEdited = false;
+      this._hints = null;
+      this.setData({ ...patch, productCode: "", timeResetToken: this.data.timeResetToken + 1 });
+      this.updateFormTimes();
+      this.applyHints();
     }
     await this.loadContext();
+  },
+
+  leaderForShift(code, staff = this.data.staff) {
+    return staff.find((person) => person.defaultShift === code)?.name ||
+      SHIFTS.find((shift) => shift.code === code)?.defaultLeader || "";
+  },
+
+  syncClock() {
+    const previous = this._clock;
+    this._clock = inferEast8BizDateAndShift();
+    const changed = !previous || previous.bizDate !== this._clock.bizDate || previous.shift !== this._clock.shift;
+    if (changed && !this._historyPinned) {
+      const { bizDate, shift } = this._clock;
+      this._productEdited = false;
+      this._hints = null;
+      this.setData({
+        bizDate, shift, leaderName: this.leaderForShift(shift),
+        ...EMPTY_HINTS, hintsReady: false,
+        timeResetToken: this.data.timeResetToken + 1,
+      });
+    }
+    this.updateFormTimes();
+    return changed && !this._historyPinned;
+  },
+
+  updateFormTimes() {
+    const currentDate = this.data.bizDate === this._clock.bizDate;
+    const timeNow = nowEast8Str().slice(11, 16);
+    const shift = SHIFTS.find((item) => item.code === this.data.shift);
+    this.setData({
+      defaultTime: currentDate && this.data.shift === this._clock.shift ? timeNow : shift.timeRange.slice(0, 5),
+      defaultTempTime: currentDate ? timeNow : "08:00",
+    });
   },
 
   syncPlugins() {
@@ -69,103 +120,153 @@ Page({
   },
 
   async loadContext() {
+    const seq = this._loadSeq = (this._loadSeq || 0) + 1;
+    const bizDate = this.data.bizDate;
     try {
-      const master = await dataService.getMasterData();
+      const master = await dataService.getRecordContext(bizDate);
+      if (seq !== this._loadSeq || bizDate !== this.data.bizDate) return;
+      registry.applyCloudOverrides(master.pluginOverrides);
+      this.syncPlugins();
       const furnaces = master.furnaces || [];
       let code = this.data.furnaceCode;
       if (!code || !furnaces.some((f) => f.code === code)) {
         code = ((furnaces.find((f) => f.status === "running") || furnaces[0]) || {}).code || "";
       }
       const furnace = furnaces.find((f) => f.code === code);
-      const currentProduct = (furnace && furnace.currentProduct) || "";
+      const currentProduct = this.productFor(furnace);
+      const staff = master.staff || [];
+      const initializeLeader = !this._hasMaster;
+      this._hasMaster = true;
+      this._hints = master.hints;
 
       this.setData({
         furnaces,
         products: master.products || [],
-        staff: master.staff || [],
+        staff,
+        leaderName: initializeLeader ? this.leaderForShift(this.data.shift, staff) : this.data.leaderName,
         furnaceCode: code,
         selectedFurnaceName: (furnace && furnace.name) || "",
         currentFurnaceProduct: currentProduct,
-        productCode: currentProduct || this.data.productCode,
+        productCode: this._productEdited && code === this.data.furnaceCode ? this.data.productCode : currentProduct,
+        canWrite: master.canWrite,
+        accessMessage: master.canWrite ? "" : "当前账号只有查看权限",
       });
-      await this.loadDailyHints();
+      this.applyHints();
     } catch (err) {
+      if (seq !== this._loadSeq || bizDate !== this.data.bizDate) return;
+      if (err.code === "ACCESS_PENDING" || dataService.getModeInfo().mode === "blocked") {
+        this.setData({ accessMessage: err.message, canWrite: false });
+      }
       ui.toast(err.message || "加载基础配置失败");
     }
   },
 
   async loadDailyHints() {
-    const hintPlugins = registry
-      .listEnabled()
-      .filter((p) => typeof p.extractRecordHints === "function");
-    if (hintPlugins.length === 0) return;
-
+    if (!this._hasMaster) return this.loadContext();
+    const seq = this._loadSeq = (this._loadSeq || 0) + 1;
+    const bizDate = this.data.bizDate;
     try {
-      const report = await dataService.getDailyReport(this.data.bizDate);
-      const ctx = { furnaceCode: this.data.furnaceCode, shift: this.data.shift };
-      const patch = {};
-      hintPlugins.forEach((p) => {
-        Object.assign(patch, p.extractRecordHints(report, ctx) || {});
-      });
-      this.setData(patch);
-    } catch (_) {
-      // 忽略辅助回显错误
+      const hints = await dataService.getRecordHints(bizDate);
+      if (seq !== this._loadSeq || bizDate !== this.data.bizDate) return;
+      this._hints = hints;
+      this.applyHints();
+    } catch (error) {
+      if (seq === this._loadSeq) ui.toast(error.message || "加载当日记录失败");
     }
   },
 
+  applyHints() {
+    const patch = { ...EMPTY_HINTS, hintsReady: !!this._hints };
+    if (this._hints) {
+      const ctx = { furnaceCode: this.data.furnaceCode, shift: this.data.shift };
+      for (const plugin of registry.listEnabled()) {
+        if (plugin.extractRecordHints) Object.assign(patch, plugin.extractRecordHints(this._hints, ctx));
+      }
+    }
+    this.setData(patch);
+  },
+
+  productFor(furnace) {
+    return this.data.bizDate === this._clock.bizDate ? furnace?.currentProduct || "" : "";
+  },
+
   onPluginTabChange(e) {
+    if (this._submitting) return;
     const id = e.detail.id;
     this.setData({ activePluginId: id, activePlugin: registry.get(id) || {} });
   },
 
   onBizDateChange(e) {
-    this.setData({ bizDate: e.detail.value }, () => this.loadDailyHints());
+    if (this._submitting) return;
+    this._clock = inferEast8BizDateAndShift();
+    this._historyPinned = e.detail.value !== this._clock.bizDate;
+    this._productEdited = false;
+    this._hints = null;
+    this.setData({ bizDate: e.detail.value, timeResetToken: this.data.timeResetToken + 1 });
+    if (!this._historyPinned) {
+      this.setData({ shift: this._clock.shift, leaderName: this.leaderForShift(this._clock.shift) });
+    }
+    const product = this.productFor(this.data.furnaces.find((f) => f.code === this.data.furnaceCode));
+    this.setData({ currentFurnaceProduct: product, productCode: product });
+    this.updateFormTimes();
+    this.applyHints();
+    return this.loadDailyHints();
   },
 
   onShiftChange(e) {
     const code = e.currentTarget.dataset.code;
-    const staffMatch = this.data.staff.find((s) => s.defaultShift === code);
-    const shiftMeta = SHIFTS.find((s) => s.code === code);
-    this.setData(
-      {
-        shift: code,
-        leaderName: (staffMatch && staffMatch.name) || (shiftMeta && shiftMeta.defaultLeader) || this.data.leaderName,
-      },
-      () => this.loadDailyHints()
-    );
+    if (this._submitting || code === this.data.shift) return;
+    this.setData({
+      shift: code,
+      leaderName: this.leaderForShift(code),
+      timeResetToken: this.data.timeResetToken + 1,
+    });
+    this.updateFormTimes();
+    this.applyHints();
   },
 
   onLeaderChange(e) {
+    if (this._submitting) return;
     this.setData({ leaderName: e.detail.value });
   },
 
   onFurnaceChange(e) {
     const code = e.detail.value;
+    if (this._submitting || code === this.data.furnaceCode) return;
     const furnace = this.data.furnaces.find((f) => f.code === code);
-    const currentProduct = (furnace && furnace.currentProduct) || "";
-    this.setData(
-      {
-        furnaceCode: code,
-        selectedFurnaceName: (furnace && furnace.name) || "",
-        currentFurnaceProduct: currentProduct,
-        productCode: currentProduct,
-      },
-      () => this.loadDailyHints()
-    );
+    const currentProduct = this.productFor(furnace);
+    this._productEdited = false;
+    this.setData({
+      furnaceCode: code,
+      selectedFurnaceName: furnace?.name || "",
+      currentFurnaceProduct: currentProduct,
+      productCode: currentProduct,
+    });
+    this.applyHints();
   },
 
   onProductChange(e) {
+    if (this._submitting) return;
+    this._productEdited = true;
     this.setData({ productCode: e.detail.value });
   },
 
   onProductInput(e) {
+    if (this._submitting) return;
+    this._productEdited = true;
     this.setData({ productCode: e.detail.value });
   },
 
   async onPluginSubmit(e) {
     const { pluginId, payload } = e.detail;
     const plugin = registry.get(pluginId);
-    if (!plugin || typeof plugin.submit !== "function") return;
+    if (this._submitting || !this.data.canWrite || !this.data.hintsReady ||
+        !plugin?.enabled || typeof plugin.submit !== "function") return;
+    if (this.syncClock()) {
+      await this.loadContext();
+      ui.toast("已切换到当前班次，请核对后保存");
+      return;
+    }
 
     if (plugin.needsFurnace && !this.data.furnaceCode) {
       ui.toast("请选择窑炉");
@@ -176,6 +277,7 @@ Page({
       return;
     }
 
+    const furnace = this.data.furnaces.find((row) => row.code === this.data.furnaceCode);
     const fullPayload = {
       ...payload,
       bizDate: this.data.bizDate,
@@ -184,30 +286,47 @@ Page({
       furnaceCode: this.data.furnaceCode,
       productCode: this.data.productCode.trim(),
     };
-
-    try {
-      await ui.withLoading("正在保存...", () => plugin.submit(fullPayload));
-      ui.success("已保存");
-      this.setData({ formResetToken: this.data.formResetToken + 1 });
-      await this.loadContext();
-    } catch (err) {
-      ui.toast(err.message || "保存失败");
+    const manualTime = this._historyPinned || (plugin.needsShift && this.data.shift !== this._clock.shift);
+    if (manualTime && !fullPayload.timeStr && plugin.needsFurnace) {
+      fullPayload.timeStr = plugin.needsShift ? this.data.defaultTime : this.data.defaultTempTime;
     }
+    if (!manualTime && !fullPayload.timeStr) fullPayload.expectedClockShift = this._clock.shift;
+    if (pluginId === "output") fullPayload.expectedStateVersion = furnace?.stateVersion || 0;
+
+    return ui.withSubmission(this, async () => {
+      try {
+        const result = await ui.withLoading("正在保存...", () => plugin.submit(fullPayload));
+        if (pluginId === "output" && result?.runId === "") ui.toast("已计入日报，未匹配到批次");
+        else ui.success("已保存");
+        this._productEdited = false;
+        this.setData({ formResetToken: this.data.formResetToken + 1 });
+        await this.loadContext();
+      } catch (err) {
+        if (err.code === "STALE_SHIFT") this.syncClock();
+        if (["STALE_FURNACE", "STALE_ENERGY", "STALE_SHIFT"].includes(err.code)) {
+          await this.loadContext();
+          if (err.code === "STALE_ENERGY") this.setData({ formResetToken: this.data.formResetToken + 1 });
+        }
+        ui.toast(err.message || "保存失败");
+      }
+    });
   },
 
   async onDeleteRecord(e) {
     const { pluginId, id } = e.detail;
     const plugin = registry.get(pluginId);
-    if (!plugin || !plugin.collection) return;
+    if (!plugin?.collection || !this.data.canWrite || !this.data.hintsReady) return;
 
-    const ok = await ui.confirm("撤销记录", "确定删除这条记录？");
-    if (!ok) return;
-    try {
-      await dataService.deleteRecord(plugin.collection, id);
-      ui.success("已删除");
-      await this.loadDailyHints();
-    } catch (err) {
-      ui.toast(err.message || "删除失败");
-    }
+    return ui.withSubmission(this, async () => {
+      const ok = await ui.confirm("撤销产量", "这笔产量将从统计移除。如它曾触发开炉或转料，请到看板核对炉况。");
+      if (!ok) return;
+      try {
+        await dataService.deleteRecord(plugin.collection, id);
+        ui.success("已撤销");
+        await this.loadDailyHints();
+      } catch (err) {
+        ui.toast(err.message || "撤销失败");
+      }
+    });
   },
 });

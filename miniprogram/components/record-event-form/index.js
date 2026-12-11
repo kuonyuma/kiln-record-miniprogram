@@ -1,10 +1,11 @@
 const { EVENT_TYPES } = require("../../shared/constants");
-const { formatTime, composeBizDateTime } = require("../../shared/date");
 
 Component({
   options: { styleIsolation: "apply-shared" },
   properties: {
-    bizDate: { type: String, value: "" },
+    defaultTime: { type: String, value: "" },
+    timeResetToken: { type: Number, value: 0 },
+    disabled: { type: Boolean, value: false },
     resetToken: { type: Number, value: 0 },
   },
   data: {
@@ -13,15 +14,13 @@ Component({
     timeStr: "",
     detail: "",
   },
-  lifetimes: {
-    attached() {
-      this.setData({ timeStr: formatTime(new Date()) });
-    },
-  },
   observers: {
+    timeResetToken() {
+      this.setData({ timeStr: "" });
+    },
     resetToken(token) {
       if (token > 0) {
-        this.setData({ detail: "", timeStr: formatTime(new Date()) });
+        this.setData({ detail: "", timeStr: "" });
       }
     },
   },
@@ -36,11 +35,12 @@ Component({
       this.setData({ detail: e.detail.value });
     },
     onSubmit() {
+      if (this.properties.disabled) return;
       this.triggerEvent("submit", {
         pluginId: "event",
         payload: {
           eventType: this.data.eventType,
-          eventTime: composeBizDateTime(this.properties.bizDate, this.data.timeStr),
+          timeStr: this.data.timeStr,
           detail: this.data.detail.trim(),
         },
       });
